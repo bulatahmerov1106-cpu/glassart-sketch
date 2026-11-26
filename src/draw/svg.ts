@@ -151,7 +151,7 @@ export function renderSheet(sketch: Sketch): string {
   }
   for (const dim of model.dims) {
     const avoid = [...(dim.avoidHinges ? model.hinges.map(svgP) : []), ...(dim.avoid ?? []).map(svgP)]
-    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid))
+    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts))
   }
   for (const fit of model.fittings) {
     if (!fit.label) continue
@@ -346,7 +346,7 @@ function trackBands(model: Model): { far: { a: V3; b: V3 }; near: { a: V3; b: V3
   return bands
 }
 
-function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = []): string {
+function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = [], occupied: string[] = []): string {
   const up = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const down = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const a = up(aSvg)
@@ -389,14 +389,25 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   if (span < textW + 2.4) {
     const snx = nx
     const sny = -ny
-    const need = Math.max(0, textW / 2 - span / 2 + 1.4)
-    const side = { x: mid.x + dirx * need + snx * 8, y: mid.y + diry * need + sny * 8 }
+    const out = 7
+    const tipA = { x: a2.x - dirx * out, y: a2.y - diry * out }
+    const tipB = { x: b2.x + dirx * out, y: b2.y + diry * out }
+    const plate = textSize(label, sizePt)
+    const own = [
+      `<line data-part="dim-ext" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}"/>`,
+      `<line data-part="dim-ext" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}"/>`,
+      `<line data-part="dim-line" x1="${n(tipA.x)}" y1="${n(tipA.y)}" x2="${n(tipB.x)}" y2="${n(tipB.y)}"/>`,
+      arrowHead(tipA, { x: dirx, y: diry }, style.dim),
+      arrowHead(tipB, { x: -dirx, y: -diry }, style.dim),
+    ]
+    const side = clearCallout(mid, dirx, diry, snx, sny, plate, [...occupied, ...own])
     return `<g data-part="dim" data-value="${label}">
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
-    <line data-part="dim-line" data-dim-value="${label}" x1="${n(a2.x)}" y1="${n(a2.y)}" x2="${n(b2.x)}" y2="${n(b2.y)}" stroke="${style.dim}" stroke-width="0.18"/>
-    ${arrowHead(a2, { x: -dirx, y: -diry }, style.dim)}
-    ${arrowHead(b2, { x: dirx, y: diry }, style.dim)}
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(tipA.x)}" y1="${n(tipA.y)}" x2="${n(tipB.x)}" y2="${n(tipB.y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    ${arrowHead(tipA, { x: dirx, y: diry }, style.dim)}
+    ${arrowHead(tipB, { x: -dirx, y: -diry }, style.dim)}
+    <rect data-part="dim-back" x="${n(side.x - plate.w / 2 - 0.9)}" y="${n(side.y - plate.h / 2 - 0.6)}" width="${n(plate.w + 1.8)}" height="${n(plate.h + 1.2)}" fill="#ffffff"/>
     ${text(side.x, side.y, label, sizePt, style.dim)}
   </g>`
   }
@@ -416,6 +427,27 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   </g>`
 }
 
+function clearCallout(mid: P2, dirx: number, diry: number, snx: number, sny: number, plate: { w: number; h: number }, markup: string[]): P2 {
+  let best = { x: mid.x + snx * 12, y: mid.y + sny * 12 }
+  let bestScore = Number.POSITIVE_INFINITY
+  for (const lift of [plate.h / 2 + 6, plate.h / 2 + 10, plate.h / 2 + 14, plate.h / 2 + 18]) {
+    for (const sign of [1, -1]) {
+      for (const along of [0, 5, -5, 9, -9]) {
+        const spot = { x: mid.x + dirx * along + snx * lift * sign, y: mid.y + diry * along + sny * lift * sign }
+        const box = { x: spot.x - plate.w / 2, y: spot.y - plate.h / 2, w: plate.w, h: plate.h }
+        const hits = graphicHits(markup.join("\n"), box)
+        const score = hits.length + (hits.includes("стрелка") || hits.includes("ручка") ? 8 : 0)
+        if (score < bestScore) {
+          best = spot
+          bestScore = score
+        }
+        if (score === 0) return spot
+      }
+    }
+  }
+  return best
+}
+
 function arrowHead(tip: P2, dir: P2, color: string): string {
   const len = Math.hypot(dir.x, dir.y) || 1
   const ux = dir.x / len
@@ -426,7 +458,7 @@ function arrowHead(tip: P2, dir: P2, color: string): string {
   const by = tip.y - uy * s
   const p2 = { x: bx + -uy * w, y: by + ux * w }
   const p3 = { x: bx - -uy * w, y: by - ux * w }
-  return `<polygon points="${n(tip.x)},${n(tip.y)} ${n(p2.x)},${n(p2.y)} ${n(p3.x)},${n(p3.y)}" fill="${color}" stroke="${color}"/>`
+  return `<polygon data-part="arrow" points="${n(tip.x)},${n(tip.y)} ${n(p2.x)},${n(p2.y)} ${n(p3.x)},${n(p3.y)}" fill="${color}" stroke="${color}"/>`
 }
 
 function poly(pts: P2[], fill: string, stroke: string, sw: number, extra = ""): string {
@@ -560,7 +592,7 @@ function graphicHits(svg: string, box: Box): string[] {
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? "line"
     if (part === "header-rule") continue
     if (segmentHitsBox(attrNum(attrs, "x1"), attrNum(attrs, "y1"), attrNum(attrs, "x2"), attrNum(attrs, "y2"), area)) {
-      hits.push(part === "dim-line" || part === "dim-ext" ? "размерная линия" : "линия")
+      hits.push(part === "dim-line" || part === "dim-ext" ? "размерная линия" : part === "handle" ? "ручка" : "линия")
     }
   }
   for (const match of svg.matchAll(/<(?:polyline|polygon)\b([^>]*)\/>/g)) {
@@ -568,11 +600,12 @@ function graphicHits(svg: string, box: Box): string[] {
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
     if (part === "wall" || part === "track-face") continue
     const points = pointList(/points="([^"]+)"/.exec(attrs)?.[1] ?? "")
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1]
-      const b = points[i]
+    const closed = part === "arrow" && points.length > 2 ? [...points, points[0]] : points
+    for (let i = 1; i < closed.length; i++) {
+      const a = closed[i - 1]
+      const b = closed[i]
       if (segmentHitsBox(a.x, a.y, b.x, b.y, area)) {
-        hits.push("линия")
+        hits.push(part === "arrow" ? "стрелка" : "линия")
         break
       }
     }

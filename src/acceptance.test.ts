@@ -40,7 +40,7 @@ test("AC-02 геометрия эталона №1 совпадает с чер�
   assert.equal(model.handle?.type, "horizontal")
   if (model.handle?.type === "horizontal") {
     const center = (model.handle.a.x + model.handle.b.x) / 2
-    assert.ok(Math.abs(center - 560) <= 1)
+    assert.ok(Math.abs(center - 325) <= 1)
     assert.ok(Math.abs(model.handle.b.x - model.handle.a.x - 470) <= 1)
     assert.ok(Math.abs(model.handle.a.z - 1025) <= 1)
   }
@@ -58,7 +58,7 @@ test("AC-03 на листе №1 нужные размеры и подписи, 
     assert.ok(words.some((word) => word.includes(token)), token)
   }
   assert.ok(words.filter((word) => word === "970").length >= 2)
-  assert.ok(words.includes("40"))
+  assert.ok(words.includes("275"))
   assert.ok(words.includes("1025"))
   assert.ok(!words.some((word) => /2\/0|реквизит|инн|ооо|адрес|телефон/i.test(word)))
 })
@@ -69,8 +69,8 @@ test("AC-04…07 петли слева у угла, скоба 470 в 40 мм о
   assert.equal(model.hinges.length, 2)
   if (model.handle && model.handle.type !== "knob") {
     const center = (model.handle.a.x + model.handle.b.x) / 2
-    assert.equal(center, 560)
-    assert.equal(600 - center, 40)
+    assert.equal(center, 325)
+    assert.equal(600 - (center + model.handle.length / 2), 40)
     assert.equal(model.handle.length, 470)
   }
   assert.ok(model.bars.every((bar) => bar.a.z === 2100 && bar.b.z === 2100))
@@ -100,7 +100,7 @@ test("AC-09 двери 400 и 1100 строятся, 0 — E-POS, скоба 199
   assert.ok(validate(zero).some((issue) => issue.code === "E-POS"))
   const tight = structuredClone(exampleL970)
   tight.front.panels = [{ kind: "door", width: 500, swing: { hinge_edge: "left", direction: "out", angle: 90 } }, { kind: "fixed", width: 370 }]
-  tight.handle = { type: "horizontal", length: 470, edge_offset: 40, center_height: 1025 }
+  tight.handle = { type: "horizontal", length: 470, edge_offset: 40, edge_manual: true, center_height: 1025 }
   assert.equal(validate(tight).length, 0)
   assert.ok(warnings(tight).some((note) => note.includes("выходит за стекло")))
   for (const length of [199, 801]) {
@@ -160,7 +160,7 @@ test("AC-13 зеркальная Г 1200×900", () => {
   if (model.handle && model.handle.type !== "knob") {
     const center = (model.handle.a.x + model.handle.b.x) / 2
     assert.ok(center > 600)
-    assert.equal(center - 600, 40)
+    assert.equal(center - 600, 275)
   }
   const centers = model.fittings.filter((item) => item.size === 2.7).map((item) => [item.at.x, item.at.y])
   assert.ok(centers.some((p) => p[0] === 300 && p[1] === 0))
@@ -175,7 +175,7 @@ test("AC-14 генерация примеров быстрее 3 с", () => {
   assert.ok(Date.now() - started < 3000)
 })
 
-test("подписи не пересекаются с текстом, петлями, коннекторами, роликами, ручками и линиями", () => {
+test("подписи не пересекаются с текстом, петлями, коннекторами, роликами, ручками, стрелками и линиями", () => {
   for (const example of examples) {
     const svg = renderSheet(example.sketch)
     const hits = overlappingTexts(svg)
@@ -472,6 +472,39 @@ test("выноски ручки и полотенцесушителя, без п
   assert.match(svg, /data-part="towel"/)
   assert.equal(validate(sketch).length, 0)
   assert.equal(graphicClashes(svg).length, 0)
+})
+
+test("короткая выноска не пересекает стрелку и ручку", () => {
+  const sketch = structuredClone(exampleSlideSide)
+  sketch.handle = { type: "vertical", length: 620, model: "R 620", edge_offset: 60, center_height: 1000 }
+  sketch.towelRail = {
+    on: true,
+    place: "fixed",
+    orientation: "horizontal",
+    length: 470,
+    model: "W Paterno 470",
+    edge_offset: 300,
+    center_height: 1200,
+  }
+  const clashes = graphicClashes(renderSheet(sketch))
+  assert.deepEqual(clashes.filter((item) => /стрелка|ручка/.test(item)), [], clashes.join("; "))
+})
+
+test("распашная планка держит край в 40 мм от притвора и пересчитывает отступ с длиной", () => {
+  const longer = structuredClone(exampleL970)
+  longer.handle = { type: "horizontal", length: 620, center_height: 1025 }
+  const grown = resolve(longer)
+  if (grown.handle && grown.handle.type !== "knob") {
+    const center = (grown.handle.a.x + grown.handle.b.x) / 2
+    assert.equal(600 - (center + 620 / 2), 40)
+  }
+  const manual = structuredClone(exampleL970)
+  manual.handle = { type: "horizontal", length: 620, edge_offset: 80, edge_manual: true, center_height: 1025 }
+  const held = resolve(manual)
+  if (held.handle && held.handle.type !== "knob") {
+    const center = (held.handle.a.x + held.handle.b.x) / 2
+    assert.equal(600 - center, 80)
+  }
 })
 
 test("AC-21 скоба 200–800 строится, вне диапазона нет", () => {

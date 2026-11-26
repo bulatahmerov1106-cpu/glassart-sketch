@@ -274,12 +274,21 @@ function frontPane(panel: Panel, x0: number, x1: number, h: number): Pane {
   }
 }
 
+/** Отступ центра ручки от края. У распашной горизонтальной планки без ручного ввода — половина длины плюс 40. */
+export function swingBarOffset(spec: Sketch["handle"] | undefined, sliding: boolean): number {
+  const length = spec?.length ?? handleLimits.defaultLength
+  const type = spec?.type ?? (sliding ? "knob" : "horizontal")
+  if (!sliding && type === "horizontal" && !spec?.edge_manual) return length / 2 + handleLimits.edgeOffset
+  if (typeof spec?.edge_offset === "number") return spec.edge_offset
+  return sliding ? slideHandle.edgeOffsetMm : handleLimits.edgeOffset
+}
+
 function swingHandle(sketch: Sketch, door: Pane, hingeEdge: Side): Model["handle"] {
   const spec = sketch.handle
   const type = spec?.type ?? "horizontal"
   const meetX = hingeEdge === "left" ? door.b.x : door.a.x
   const into = hingeEdge === "left" ? -1 : 1
-  const edge = spec?.edge_offset ?? handleLimits.edgeOffset
+  const edge = swingBarOffset(spec, false)
   const zc = typeof spec?.center_height === "number" ? spec.center_height : handleLimits.centerHeight
   const centerX = meetX + into * edge
   if (type === "knob") return { type: "knob", at: [z0(centerX, 0, zc)] }
@@ -726,6 +735,14 @@ function captionAt(center: V3, host: Pane, lead: { axis: "x" | "y"; value: numbe
   return z0(host.a.x, center.y + lead.into * 130, Math.max(center.z - 240, 180))
 }
 
+function heightClear(center: V3, lead: number, axis: "x" | "y"): V3 {
+  const at = axis === "x" ? center.x : center.y
+  const into = at >= lead ? 1 : -1
+  const far = Math.abs(at - lead) > 120
+  const mark = far ? at + into * 200 : lead
+  return axis === "x" ? z0(mark, center.y, center.z * 0.5) : z0(center.x, mark, center.z * 0.5)
+}
+
 function pushHardwareDims(dims: Model["dims"], center: V3, lead: number, axis: "x" | "y") {
   const along = Math.abs((axis === "x" ? center.x : center.y) - lead)
   const height = Math.round(center.z)
@@ -734,8 +751,8 @@ function pushHardwareDims(dims: Model["dims"], center: V3, lead: number, axis: "
     b: z0(center.x, center.y, center.z),
     text: String(height),
     offset: axis === "y" ? 20 : 8,
-    along: axis === "x" ? 0.24 : 0.86,
-    avoid: [axis === "x" ? z0(lead, center.y, center.z * 0.5) : z0(center.x, lead, center.z * 0.5)],
+    along: axis === "x" ? 0.24 : 0.4,
+    avoid: [heightClear(center, lead, axis)],
   })
   if (along < 1) return
   dims.push(axis === "x"

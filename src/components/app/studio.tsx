@@ -6,7 +6,7 @@ import { exampleById, examples } from "@/domain/examples"
 import { viewName } from "@/domain/filename"
 import { autoHingeCount } from "@/domain/hinges"
 import { parseSketch } from "@/domain/parse"
-import { cornerSideGlass, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import { cornerSideGlass, slidingGlassWidth, slidingOverall, swingBarOffset } from "@/domain/resolve"
 import { STEPS } from "@/domain/steps"
 import type { BarMode, HandleType, Layout, Panel, Side, Sketch } from "@/domain/types"
 import { validate, warnings } from "@/domain/validate"
@@ -392,8 +392,10 @@ function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
     center_height: sliding ? slideHandle.heightMm : handleLimits.centerHeight,
   }
   const set = (patch: Partial<NonNullable<Sketch["handle"]>>) => onChange({ ...sketch, handle: { ...handle, ...patch } })
-  const edge = handle.edge_offset ?? (sliding ? slideHandle.edgeOffsetMm : handleLimits.edgeOffset)
+  const length = handle.length ?? handleLimits.defaultLength
+  const edge = swingBarOffset({ ...handle, length }, sliding)
   const height = typeof handle.center_height === "number" ? handle.center_height : (sliding ? slideHandle.heightMm : handleLimits.centerHeight)
+  const autoEdge = !sliding && handle.type === "horizontal" && !handle.edge_manual
   return (
     <div className="space-y-4">
       <Field label="Тип">
@@ -401,11 +403,12 @@ function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
       </Field>
       {handle.type !== "knob" && (
         <Field label={`Длина планки, ${handleLimits.min}–${handleLimits.max} мм`}>
-          <Slider min={handleLimits.min} max={handleLimits.max} step={10} value={[handle.length ?? handleLimits.defaultLength]} onValueChange={(value) => set({ length: Array.isArray(value) ? value[0] : value })} />
-          <Input className="h-10" type="number" min={handleLimits.min} max={handleLimits.max} value={handle.length ?? ""} onChange={(event) => set({ length: Number(event.target.value) })} />
+          <Slider min={handleLimits.min} max={handleLimits.max} step={10} value={[length]} onValueChange={(value) => set({ length: Array.isArray(value) ? value[0] : value })} />
+          <Input className="h-10" type="number" min={handleLimits.min} max={handleLimits.max} value={length} onChange={(event) => set({ length: Number(event.target.value) })} />
         </Field>
       )}
-      <MmField label="От края двери, мм" value={edge} onChange={(edge_offset) => set({ edge_offset })} />
+      <MmField label="От края двери, мм" value={edge} onChange={(edge_offset) => set({ edge_offset, edge_manual: true })} />
+      {autoEdge && <p className="text-sm text-[#6d665c]">Край планки в {handleLimits.edgeOffset} мм от притвора. Отступ пересчитается, если изменить длину.</p>}
       <MmField label="Высота от пола, мм" value={height} onChange={(center_height) => set({ center_height })} />
       {handle.type !== "knob" && (
         <Field label="Модель, необязательно">
