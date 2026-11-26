@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { cornerSlide, glassThicknesses, glassTypes, hardwareColors, handleLimits, slide as slideCfg } from "@/config"
+import { cornerSlide, glassThicknesses, glassTypes, hardwareColors, handleLimits, slide as slideCfg, slideHandle } from "@/config"
 import { exampleById, examples } from "@/domain/examples"
 import { viewName } from "@/domain/filename"
 import { autoHingeCount } from "@/domain/hinges"
@@ -382,6 +382,12 @@ function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
       )}
       {sketch.layout === "L" && handle.type !== "knob" && (
         <MmField label="Отступ от притвора, на лист не выносится" value={handle.edge_offset ?? handleLimits.edgeOffset} onChange={(edge_offset) => set({ edge_offset })} />
+      )}
+      {(sketch.layout === "slide_line" || sketch.layout === "corner_slide") && (
+        <>
+          <MmField label="От ведущего края до центра ручки" value={handle.edge_offset ?? slideHandle.edgeOffsetMm} onChange={(edge_offset) => set({ edge_offset })} />
+          <MmField label="От низа стекла до центра ручки" value={typeof handle.center_height === "number" ? handle.center_height : slideHandle.heightMm} onChange={(center_height) => set({ center_height })} />
+        </>
       )}
     </div>
   )

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { projection, sheet, slide } from "./config"
+import { projection, sheet, slide, slideHandle } from "./config"
 import {
   exampleCorner900,
   exampleL970,
@@ -353,6 +353,46 @@ test("угловая раздвижная 900×900: две двери к сво�
   assert.equal(svg.includes('data-part="hinge"'), false)
   assert.ok((svg.match(/data-part="track"/g) ?? []).length >= 2)
   assert.equal(validate(exampleCorner900).length, 0)
+})
+
+test("ручка раздвижной у ведущего края, не по центру", () => {
+  const rightDoor = resolve(exampleSlideSide).panes.find((pane) => pane.kind === "sliding")!
+  const right = resolve(exampleSlideSide)
+  assert.equal(right.handle?.type, "knob")
+  if (right.handle?.type === "knob") {
+    assert.ok(Math.abs(right.handle.at[0].x - (rightDoor.b.x - slideHandle.edgeOffsetMm)) < 1)
+    assert.equal(right.handle.at[0].z, slideHandle.heightMm)
+    assert.equal(right.handle.at[0].y, rightDoor.a.y)
+  }
+  const leftDoor = resolve(exampleSlideDoorLeft).panes.find((pane) => pane.kind === "sliding")!
+  const left = resolve(exampleSlideDoorLeft)
+  if (left.handle?.type === "knob") {
+    assert.ok(Math.abs(left.handle.at[0].x - (leftDoor.a.x + slideHandle.edgeOffsetMm)) < 1)
+    assert.equal(left.handle.at[0].z, slideHandle.heightMm)
+  }
+  const corner = resolve(exampleCorner900)
+  const front = corner.panes.find((pane) => pane.kind === "sliding" && pane.role === "front")!
+  const side = corner.panes.find((pane) => pane.kind === "sliding" && pane.role === "return")!
+  assert.equal(corner.handle?.type, "knob")
+  if (corner.handle?.type === "knob") {
+    const frontKnob = corner.handle.at.find((point) => Math.abs(point.y - front.a.y) < 1)
+    const sideKnob = corner.handle.at.find((point) => Math.abs(point.x - side.a.x) < 1)
+    assert.ok(frontKnob && Math.abs(frontKnob.x - (front.a.x + slideHandle.edgeOffsetMm)) < 1)
+    assert.ok(sideKnob && Math.abs(sideKnob.y - (side.a.y + slideHandle.edgeOffsetMm)) < 1)
+    assert.equal(frontKnob?.z, slideHandle.heightMm)
+    assert.equal(sideKnob?.z, slideHandle.heightMm)
+  }
+  const barred = structuredClone(exampleSlideSide)
+  barred.handle = { type: "horizontal", length: 300, edge_offset: 60, center_height: 1000 }
+  const bar = resolve(barred)
+  assert.equal(bar.handle?.type, "horizontal")
+  if (bar.handle?.type === "horizontal") {
+    const near = Math.max(bar.handle.a.x, bar.handle.b.x)
+    assert.ok(Math.abs(near - (rightDoor.b.x - 60)) < 1)
+    assert.ok(bar.handle.a.z === 1000)
+    assert.ok(Math.min(bar.handle.a.x, bar.handle.b.x) > rightDoor.a.x)
+  }
+  assert.equal(texts(renderSheet(exampleSlideSide)).includes("ручка"), false)
 })
 
 test("центр подписи стекла лежит внутри его полигона", () => {

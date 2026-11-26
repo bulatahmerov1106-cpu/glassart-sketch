@@ -39,6 +39,14 @@ export const slide = {
   trackDepthMm: 28,
 } as const
 
+/** Ручка раздвижной двери: у ведущего края, не по центру полотна. */
+export const slideHandle = {
+  /** От ведущего края до центра кнопки, мм. */
+  edgeOffsetMm: 60,
+  /** От низа стекла до центра ручки, мм. */
+  heightMm: 1000,
+} as const
+
 export const handleLimits = {
   min: 200,
   max: 500,

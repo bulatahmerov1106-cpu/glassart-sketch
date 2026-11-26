@@ -1,4 +1,4 @@
-import { cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, style } from "@/config"
+import { cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, slideHandle, style } from "@/config"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
 import type { Panel, Sketch, Side } from "@/domain/types"
 
@@ -446,32 +446,8 @@ function resolveSlide(sketch: Sketch): Model {
       b: z0(midX + sign * len / 2, p.a.y, h * 0.68),
     })
   }
-  const knobZ = sketch.handle?.center_height === "mid" || sketch.handle?.center_height == null
-    ? h / 2
-    : sketch.handle.center_height
-  const handleType = sketch.handle?.type ?? "knob"
-  let handle: Model["handle"] = null
-  let grips: Seg[] = []
-  if (handleType === "knob") {
-    handle = { type: "knob", at: sliding.map((p) => z0((p.a.x + p.b.x) / 2, p.a.y, knobZ)) }
-  } else if (sliding[0]) {
-    const length = sketch.handle?.length ?? handleLimits.defaultLength
-    grips = sliding.map((p) => {
-      const cx = (p.a.x + p.b.x) / 2
-      if (handleType === "vertical") {
-        return { a: z0(cx, p.a.y, knobZ - length / 2), b: z0(cx, p.a.y, knobZ + length / 2) }
-      }
-      return { a: z0(cx - length / 2, p.a.y, knobZ), b: z0(cx + length / 2, p.a.y, knobZ) }
-    })
-    handle = {
-      type: handleType,
-      length,
-      a: grips[0].a,
-      b: grips[0].b,
-      gripA: grips[0].a,
-      gripB: grips[0].b,
-    }
-  }
+  const fixedPane = panes.find((pane) => pane.kind === "fixed")
+  const hardware = slideDoorHardware(sketch, sliding, () => fixedPane)
 
   const dims: Model["dims"] = [{ a: z0(0, 0, 0), b: z0(span, 0, 0), text: String(span), offset: -18 }]
   dims.push({ a: z0(span, 0, 0), b: z0(span, 0, h), text: String(h), offset: -14 })
@@ -483,7 +459,6 @@ function resolveSlide(sketch: Sketch): Model {
   if (sketch.front.wall_right !== false) {
     walls.push([z0(span, 0, 0), z0(span + style.wallBandMm, 0, 0), z0(span + style.wallBandMm, 0, h), z0(span, 0, h)])
   }
-  const slideHandles = handleType === "knob" ? null : handle
   return emptyRest({
     depthSign: -1,
     height: h,
@@ -499,8 +474,8 @@ function resolveSlide(sketch: Sketch): Model {
     altBottom,
     seals,
     slideArrows: arrows,
-    handle: slideHandles ?? handle,
-    grips,
+    handle: hardware.handle,
+    grips: hardware.grips,
     extraLabels: [
       { at: z0(span * 0.16 + shift, 0, h + 46), text: "трек" },
       ...(uOn ? [{ at: z0(span * 0.84, 0, -22), text: "П-профиль", dy: -9 }] : []),
@@ -584,24 +559,8 @@ function resolveCorner(sketch: Sketch): Model {
     },
   ]
 
-  const knobZ = sketch.handle?.center_height === "mid" || sketch.handle?.center_height == null ? h / 2 : sketch.handle.center_height
   const doors = panes.filter((pane) => pane.kind === "sliding")
-  const handleType = sketch.handle?.type ?? "knob"
-  let handle: Model["handle"] = null
-  let grips: Seg[] = []
-  if (handleType === "knob") {
-    handle = { type: "knob", at: doors.map((pane) => z0((pane.a.x + pane.b.x) / 2, (pane.a.y + pane.b.y) / 2, knobZ)) }
-  } else {
-    const length = sketch.handle?.length ?? handleLimits.defaultLength
-    grips = doors.map((pane) => {
-      const cx = (pane.a.x + pane.b.x) / 2
-      const cy = (pane.a.y + pane.b.y) / 2
-      if (handleType === "vertical") return { a: z0(cx, cy, knobZ - length / 2), b: z0(cx, cy, knobZ + length / 2) }
-      if (pane.role === "return") return { a: z0(cx, cy - length / 2, knobZ), b: z0(cx, cy + length / 2, knobZ) }
-      return { a: z0(cx - length / 2, cy, knobZ), b: z0(cx + length / 2, cy, knobZ) }
-    })
-    handle = { type: handleType, length, a: grips[0].a, b: grips[0].b, gripA: grips[0].a, gripB: grips[0].b }
-  }
+  const hardware = slideDoorHardware(sketch, doors, (door) => panes.find((pane) => pane.kind === "fixed" && pane.role === door.role))
 
   const walls: V3[][] = []
   const band = style.wallBandMm
@@ -640,13 +599,62 @@ function resolveCorner(sketch: Sketch): Model {
     uProfile,
     returnUProfile,
     slideArrows: arrows,
-    handle,
-    grips,
+    handle: hardware.handle,
+    grips: hardware.grips,
     extraLabels: [
       { at: z0(frontW * 0.34, 0, h + 52), text: "трек" },
       ...(uOn ? [{ at: z0(frontW * 0.82, 0, -22), text: "П-профиль", dy: -9 }] : []),
     ],
   })
+}
+
+/** Центр ручки у ведущего края: противоположного нахлёсту на глухое. */
+function slideDoorHardware(
+  sketch: Sketch,
+  doors: Pane[],
+  fixedFor: (door: Pane) => Pane | undefined,
+): { handle: Model["handle"]; grips: Seg[] } {
+  const edge = sketch.handle?.edge_offset ?? slideHandle.edgeOffsetMm
+  const rawZ = sketch.handle?.center_height
+  const z = typeof rawZ === "number" ? rawZ : slideHandle.heightMm
+  const type = sketch.handle?.type ?? "knob"
+  if (!doors.length) return { handle: null, grips: [] }
+  if (type === "knob") {
+    return { handle: { type: "knob", at: doors.map((door) => slideAnchor(door, fixedFor(door), edge, z)) }, grips: [] }
+  }
+  const length = sketch.handle?.length ?? handleLimits.defaultLength
+  const grips = doors.map((door) => slideBar(door, fixedFor(door), edge, z, length, type))
+  const grip = grips[0]
+  return {
+    handle: { type, length, a: grip.a, b: grip.b, gripA: grip.a, gripB: grip.b },
+    grips,
+  }
+}
+
+function slideAnchor(door: Pane, fixed: Pane | undefined, edge: number, z: number): V3 {
+  if (door.role === "return") {
+    const fixedMid = fixed ? (fixed.a.y + fixed.b.y) / 2 : (door.a.y + door.b.y) / 2
+    const lead = Math.abs(door.a.y - fixedMid) > Math.abs(door.b.y - fixedMid) ? door.a.y : door.b.y
+    const into = lead === door.a.y ? 1 : -1
+    return z0(door.a.x, lead + into * edge, z)
+  }
+  const fixedMid = fixed ? (fixed.a.x + fixed.b.x) / 2 : (door.a.x + door.b.x) / 2
+  const lead = Math.abs(door.a.x - fixedMid) > Math.abs(door.b.x - fixedMid) ? door.a.x : door.b.x
+  const into = lead === door.a.x ? 1 : -1
+  return z0(lead + into * edge, door.a.y, z)
+}
+
+function slideBar(door: Pane, fixed: Pane | undefined, edge: number, z: number, length: number, type: "horizontal" | "vertical"): Seg {
+  const center = slideAnchor(door, fixed, edge, z)
+  if (type === "vertical") {
+    return { a: z0(center.x, center.y, z - length / 2), b: z0(center.x, center.y, z + length / 2) }
+  }
+  if (door.role === "return") {
+    const dir = Math.abs(center.y - door.a.y) < Math.abs(center.y - door.b.y) ? 1 : -1
+    return { a: z0(center.x, center.y, z), b: z0(center.x, center.y + dir * length, z) }
+  }
+  const dir = Math.abs(center.x - door.a.x) < Math.abs(center.x - door.b.x) ? 1 : -1
+  return { a: z0(center.x, center.y, z), b: z0(center.x + dir * length, center.y, z) }
 }
 
 function railFrame(h: number): { y: number; bottom: number; top: number } {
