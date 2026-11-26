@@ -387,10 +387,10 @@ function resolveSlide(sketch: Sketch): Model {
       b: z0(x0 + width, 0, 0),
       width,
       label: `глухая ${width}`,
-      labelAt: z0(x0 + width / 2, 0, h * 0.38),
+      labelAt: z0(x0 + width / 2, 0, h * 0.3),
     })
   }
-  const pushSliding = (x0: number, glass: number, planeY = 32) => {
+  const pushSliding = (x0: number, glass: number, planeY = slideCfg.trackDepthMm) => {
     panes.push({
       kind: "sliding",
       role: "front",
@@ -398,7 +398,7 @@ function resolveSlide(sketch: Sketch): Model {
       b: z0(x0 + glass, planeY, 0),
       width: glass,
       label: `раздвижная ${glass}`,
-      labelAt: z0(x0 + glass / 2, planeY, h * 0.42),
+      labelAt: z0(x0 + glass / 2, planeY, h * 0.3),
     })
   }
 
@@ -413,12 +413,13 @@ function resolveSlide(sketch: Sketch): Model {
   }
 
   const span = overall
-  const trackZ = h - slideCfg.trackBelowTopMm
-  const track: Seg = { a: z0(0, slideCfg.trackDepthMm, trackZ), b: z0(span, slideCfg.trackDepthMm, trackZ) }
-  const trackNear: Seg = { a: z0(0, slideCfg.trackFrontMm, trackZ), b: z0(span, slideCfg.trackFrontMm, trackZ) }
+  const rail = railFrame(h)
+  const shift = depthShift(rail.y)
+  const track: Seg = { a: z0(shift, rail.y, rail.bottom), b: z0(span + shift, rail.y, rail.bottom) }
+  const trackNear: Seg = { a: z0(shift, rail.y, rail.top), b: z0(span + shift, rail.y, rail.top) }
   const rollers = panes
     .filter((p) => p.kind === "sliding")
-    .map((p) => z0((p.a.x + p.b.x) / 2, slideCfg.trackDepthMm, trackZ))
+    .map((p) => z0((p.a.x + p.b.x) / 2 + shift, rail.y, rail.bottom))
   const uOn = sketch.slide?.bottom_u_profile !== false
   const uProfile = uOn ? { a: z0(0, 0, -22), b: z0(span, 0, -22) } : null
   const altBottom: Model["altBottom"] = []
@@ -434,14 +435,6 @@ function resolveSlide(sketch: Sketch): Model {
     }
   }
   const seals: Seg[] = []
-  if (sketch.slide?.seals?.outer_212 !== false) {
-    const fixedPane = panes.find((p) => p.kind === "fixed")
-    const fixedMid = fixedPane ? (fixedPane.a.x + fixedPane.b.x) / 2 : span / 2
-    for (const p of panes.filter((p) => p.kind === "sliding")) {
-      const outerX = Math.abs(p.a.x - fixedMid) > Math.abs(p.b.x - fixedMid) ? p.a.x : p.b.x
-      seals.push({ a: z0(outerX, -12, h * 0.2), b: z0(outerX, -12, h * 0.8) })
-    }
-  }
   const arrows: Seg[] = []
   const sliding = panes.filter((p) => p.kind === "sliding")
   for (const p of sliding) {
@@ -509,6 +502,7 @@ function resolveSlide(sketch: Sketch): Model {
     handle: slideHandles ?? handle,
     grips,
     extraLabels: [
+      { at: z0(span * 0.16 + shift, 0, h + 46), text: "трек" },
       ...(uOn ? [{ at: z0(span * 0.84, 0, -22), text: "П-профиль", dy: -9 }] : []),
     ],
     mark449: null,
@@ -527,7 +521,7 @@ function resolveCorner(sketch: Sketch): Model {
   const sideW = sketch.return?.panels[0]?.width ?? 0
   const frontGlass = cornerSideGlass(frontW)
   const sideGlass = cornerSideGlass(sideW)
-  const doorForward = 32
+  const doorForward = slideCfg.trackDepthMm
   const panes: Pane[] = []
   panes.push({
     kind: "fixed",
@@ -536,7 +530,7 @@ function resolveCorner(sketch: Sketch): Model {
     b: z0(frontW, 0, 0),
     width: frontGlass.fixed,
     label: `глухая ${trimNum(frontGlass.fixed)}`,
-    labelAt: z0(frontW - frontGlass.fixed / 2, 0, h * 0.38),
+    labelAt: z0(frontW - frontGlass.fixed / 2, 0, h * 0.3),
   })
   panes.push({
     kind: "sliding",
@@ -545,7 +539,7 @@ function resolveCorner(sketch: Sketch): Model {
     b: z0(frontGlass.door, doorForward, 0),
     width: frontGlass.door,
     label: `раздвижная ${trimNum(frontGlass.door)}`,
-    labelAt: z0(frontGlass.door * 0.62, doorForward, h * 0.34),
+    labelAt: z0(frontGlass.door * 0.55, doorForward, h * 0.3),
   })
   panes.push({
     kind: "fixed",
@@ -554,7 +548,7 @@ function resolveCorner(sketch: Sketch): Model {
     b: z0(0, sideW, 0),
     width: sideGlass.fixed,
     label: `глухая ${trimNum(sideGlass.fixed)}`,
-    labelAt: z0(0, sideW - sideGlass.fixed / 2, h * 0.4),
+    labelAt: z0(0, sideW - sideGlass.fixed * 0.45, h * 0.32),
   })
   panes.push({
     kind: "sliding",
@@ -563,19 +557,17 @@ function resolveCorner(sketch: Sketch): Model {
     b: z0(doorForward, sideGlass.door, 0),
     width: sideGlass.door,
     label: `раздвижная ${trimNum(sideGlass.door)}`,
-    labelAt: z0(doorForward, sideGlass.door * 0.62, h * 0.58),
+    labelAt: z0(doorForward, sideGlass.door * 0.45, h * 0.32),
   })
 
-  const trackZ = h - slideCfg.trackBelowTopMm
-  const track: Seg = { a: z0(0, slideCfg.trackDepthMm, trackZ), b: z0(frontW, slideCfg.trackDepthMm, trackZ) }
-  const trackNear: Seg = { a: z0(0, slideCfg.trackFrontMm, trackZ), b: z0(frontW, slideCfg.trackFrontMm, trackZ) }
-  const sideFar = sideTrackShift(slideCfg.trackDepthMm)
-  const sideNear = sideTrackShift(slideCfg.trackFrontMm)
-  const returnTrack: Seg = { a: z0(sideFar, 0, trackZ), b: z0(sideFar, sideW, trackZ) }
-  const returnTrackNear: Seg = { a: z0(sideNear, 0, trackZ), b: z0(sideNear, sideW, trackZ) }
+  const rail = railFrame(h)
+  const track: Seg = { a: z0(rail.y, rail.y, rail.bottom), b: z0(frontW, rail.y, rail.bottom) }
+  const trackNear: Seg = { a: z0(rail.y, rail.y, rail.top), b: z0(frontW, rail.y, rail.top) }
+  const returnTrack: Seg = { a: z0(rail.y, rail.y, rail.bottom), b: z0(rail.y, sideW, rail.bottom) }
+  const returnTrackNear: Seg = { a: z0(rail.y, rail.y, rail.top), b: z0(rail.y, sideW, rail.top) }
   const rollers = [
-    z0(frontGlass.door / 2, slideCfg.trackDepthMm, trackZ),
-    z0(sideFar, sideGlass.door / 2, trackZ),
+    z0(frontGlass.door / 2, rail.y, rail.bottom),
+    z0(rail.y, sideGlass.door / 2, rail.bottom),
   ]
   const uOn = sketch.corner?.bottom_u_profile !== false
   const uProfile = uOn ? { a: z0(0, 0, -22), b: z0(frontW, 0, -22) } : null
@@ -650,14 +642,24 @@ function resolveCorner(sketch: Sketch): Model {
     slideArrows: arrows,
     handle,
     grips,
-    extraLabels: uOn ? [{ at: z0(frontW * 0.82, 0, -22), text: "П-профиль", dy: -9 }] : [],
+    extraLabels: [
+      { at: z0(frontW * 0.34, 0, h + 52), text: "трек" },
+      ...(uOn ? [{ at: z0(frontW * 0.82, 0, -22), text: "П-профиль", dy: -9 }] : []),
+    ],
   })
 }
 
-/** Сдвиг бокового трека внутрь угла, чтобы в проекции он выглядел так же, как фронтальный. */
-function sideTrackShift(depthMm: number): number {
+function railFrame(h: number): { y: number; bottom: number; top: number } {
+  return {
+    y: slideCfg.trackDepthMm,
+    bottom: h - slideCfg.trackBelowTopMm,
+    top: h - slideCfg.trackTopBelowMm,
+  }
+}
+
+function depthShift(y: number): number {
   const rad = (projection.angleDeg * Math.PI) / 180
-  return depthMm * projection.k * Math.cos(rad)
+  return projection.k * y * Math.cos(rad)
 }
 
 function trimNum(value: number): string {

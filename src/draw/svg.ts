@@ -37,15 +37,23 @@ export function renderSheet(sketch: Sketch): string {
   if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b)))
   for (const band of trackBands(model)) {
     const face = [band.near.a, band.near.b, band.far.b, band.far.a].map(svgP)
-    parts.push(poly(face, style.bar, "#1A1A1A", 0.28, `data-part="track-face"`))
+    parts.push(poly(face, "#D5DEE6", "#8A9AAA", 0.28, `data-part="track-face" fill-opacity="0.95"`))
+    const bottomA = svgP(band.far.a)
+    const bottomB = svgP(band.far.b)
+    parts.push(`<line data-part="track" x1="${n(bottomA.x)}" y1="${n(bottomA.y)}" x2="${n(bottomB.x)}" y2="${n(bottomB.y)}" stroke="#8A9AAA" stroke-width="0.35"/>`)
+  }
+  for (const roller of model.rollers) {
+    const p = svgP(roller)
+    parts.push(`<circle data-part="roller" cx="${n(p.x)}" cy="${n(p.y)}" r="1.7" fill="#8A9AAA" fill-opacity="0.95" stroke="#6A7A88" stroke-width="0.2"/>`)
   }
 
   const returns = model.panes.filter((p) => p.role === "return" && p.kind !== "sliding")
   const fronts = model.panes.filter((p) => p.role === "front" && p.kind !== "sliding")
-  const moving = model.panes.filter((p) => p.kind === "sliding")
-  for (const pane of moving) parts.push(paneFaces(pane, model, svgP, pane.role === "return"))
-  for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true))
-  for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false))
+  model.panes.forEach((pane, index) => {
+    if (pane.kind === "sliding") parts.push(paneFaces(pane, model, svgP, pane.role === "return", index))
+  })
+  for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true, model.panes.indexOf(pane)))
+  for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false, model.panes.indexOf(pane)))
   for (const edge of hiddenDoorEdges(model)) {
     const a = svgP(edge.a)
     const b = svgP(edge.b)
@@ -63,18 +71,6 @@ export function renderSheet(sketch: Sketch): string {
     const b = svgP(alt.seg.b)
     parts.push(`<line data-part="${alt.kind}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.7"/>`)
     parts.push(text((a.x + b.x) / 2, (a.y + b.y) / 2 + 3.2, alt.kind === "101-A" ? "101-А" : "101-2", 6.2, style.muted))
-  }
-  const rollers = model.rollers.map(svgP)
-  for (const band of trackBands(model)) {
-    const a = svgP(band.far.a)
-    const b = svgP(band.far.b)
-    parts.push(`<line data-part="track" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`)
-    const spot = trackLabel(a, b, rollers)
-    const placed = nudgeLabel(spot, "трек", 8, parts, spot)
-    parts.push(text(placed.x, placed.y, "трек", 8, style.barDark, `data-part="label"`))
-  }
-  for (const p of rollers) {
-    parts.push(`<circle data-part="roller" cx="${n(p.x)}" cy="${n(p.y)}" r="2.1" fill="${style.barDark}" stroke="${style.edge}" stroke-width="0.2"/>`)
   }
   for (const seal of model.seals) {
     const a = svgP(seal.a)
@@ -157,10 +153,11 @@ export function renderSheet(sketch: Sketch): string {
     const placed = nudgeLabel(anchor, fit.label, 6.8, parts, { x: anchor.x, y: anchor.y + 12 })
     parts.push(text(placed.x, placed.y, fit.label, 6.8, style.barDark))
   }
-  for (const pane of model.panes) {
+  for (const [index, pane] of model.panes.entries()) {
     const p = svgP(pane.labelAt)
-    const placed = nudgeLabel(p, pane.label, 9, parts, p)
-    parts.push(text(placed.x, placed.y, pane.label, 9, style.accent2, `data-part="panel-label"`))
+    const id = paneId(pane, index)
+    const turn = pane.role === "return" ? `transform="rotate(-90 ${n(p.x)} ${n(p.y)})" data-rotate="-90"` : ""
+    parts.push(text(p.x, p.y, pane.label, 9, style.accent2, `data-part="panel-label" data-pane="${id}" ${turn}`))
   }
   for (const extra of model.extraLabels) {
     const p = svgP(extra.at)
@@ -260,13 +257,18 @@ function hiddenDoorEdges(model: Model): { a: V3; b: V3 }[] {
   return edges
 }
 
-function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean): string {
+function paneId(pane: Model["panes"][number], index: number): string {
+  return `${pane.role}-${pane.kind}-${index}`
+}
+
+function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean, index: number): string {
   const h = model.height
   const t = style.thicknessVisualMm
   const face = [pane.a, pane.b, { ...pane.b, z: h }, { ...pane.a, z: h }].map(svgP)
   const fill = pane.kind === "door" || pane.kind === "sliding" ? style.glassDoor : style.glass
   const stroke = pane.kind === "sliding" ? 0.62 : pane.kind === "fixed" && isReturn ? 0.3 : style.doorStroke
-  const bits = [poly(face, fill, style.edge, stroke, `data-part="glass" data-kind="${pane.kind}"`)]
+  const through = model.track ? ` fill-opacity="0.58"` : ""
+  const bits = [poly(face, fill, style.edge, stroke, `data-part="glass" data-kind="${pane.kind}" data-pane="${paneId(pane, index)}"${through}`)]
   if (isReturn) {
     const sign = model.depthSign
     const far = pane.b
@@ -390,18 +392,6 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   </g>`
 }
 
-function trackLabel(a: P2, b: P2, rollers: P2[]): P2 {
-  const left = a.x <= b.x ? a : b
-  const right = a.x <= b.x ? b : a
-  const y = Math.min(a.y, b.y) - 5.2
-  const width = 4 * 8 * 0.3528 * 0.56
-  for (let x = left.x + 10; x < right.x - 8; x += 6) {
-    const clear = rollers.every((roller) => Math.hypot(roller.x - x, roller.y - y) > 7)
-    if (clear && y > 24) return { x, y }
-  }
-  return { x: left.x - width / 2 - 1, y: Math.min(a.y, b.y) }
-}
-
 function arrowHead(tip: P2, dir: P2, color: string): string {
   const len = Math.hypot(dir.x, dir.y) || 1
   const ux = dir.x / len
@@ -439,7 +429,10 @@ export function textBoxes(svg: string): TextBox[] {
     const y = Number(/y="([^"]+)"/.exec(attrs)?.[1])
     const w = Number(/data-box-w="([^"]+)"/.exec(attrs)?.[1])
     const h = Number(/data-box-h="([^"]+)"/.exec(attrs)?.[1])
-    boxes.push({ text: label, x: x - w / 2, y: y - h / 2, w, h, header: attrs.includes('data-role="header"') })
+    const upright = Math.abs(Number(/data-rotate="([^"]+)"/.exec(attrs)?.[1] ?? 0)) % 180 === 90
+    const boxW = upright ? h : w
+    const boxH = upright ? w : h
+    boxes.push({ text: label, x: x - boxW / 2, y: y - boxH / 2, w: boxW, h: boxH, header: attrs.includes('data-role="header"') })
   }
   return boxes
 }

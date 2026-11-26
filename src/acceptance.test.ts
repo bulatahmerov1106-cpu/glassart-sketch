@@ -254,8 +254,12 @@ test("AC-17 раздвижная, 1 створка сбоку", () => {
   assert.ok(side.track)
   assert.equal(side.track.a.y, slide.trackDepthMm)
   assert.equal(side.track.a.z, exampleSlideSide.height - slide.trackBelowTopMm)
-  assert.ok(side.track.a.y > (side.trackNear?.a.y ?? 0))
+  assert.equal(side.trackNear?.a.z, exampleSlideSide.height - slide.trackTopBelowMm)
+  assert.ok((side.trackNear?.a.z ?? 0) < exampleSlideSide.height)
+  const lift = projection.k * side.track.a.y * Math.sin((projection.angleDeg * Math.PI) / 180)
+  assert.ok((side.trackNear?.a.z ?? 0) + lift <= exampleSlideSide.height)
   assert.ok(side.rollers.every((roller) => roller.y === side.track!.a.y && roller.z === side.track!.a.z))
+  assert.equal(svg.includes('data-part="seal"'), false)
   assert.match(svg, /data-type="knob"/)
   assert.match(svg, /data-part="slide-arrow"/)
   assert.equal(svg.includes('data-part="hinge"'), false)
@@ -327,8 +331,9 @@ test("угловая раздвижная 900×900: две двери к сво�
   assert.ok(model.track && model.returnTrack)
   assert.equal(model.track.a.z, 2000 - slide.trackBelowTopMm)
   assert.equal(model.returnTrack.a.z, model.track.a.z)
-  assert.ok(model.track.a.y > 0)
-  assert.ok(model.returnTrack.a.x > 0)
+  assert.equal(model.track.a.x, model.returnTrack.a.x)
+  assert.equal(model.track.a.y, model.returnTrack.a.y)
+  assert.ok(model.track.a.x > 0)
   assert.equal(model.rollers.length, 2)
   assert.ok(model.rollers.every((roller) => roller.z === model.track!.a.z))
   const frontArrow = model.slideArrows.find((arrow) => arrow.a.y === arrow.b.y)
@@ -340,7 +345,7 @@ test("угловая раздвижная 900×900: две двери к сво�
   const words = texts(renderSheet(exampleCorner900))
   assert.ok(words.includes("900"))
   assert.ok(words.includes("2000"))
-  assert.ok(words.includes("трек"))
+  assert.equal(words.filter((word) => word === "трек").length, 1)
   assert.ok(words.includes("П-профиль"))
   assert.equal(words.includes("40"), false)
   assert.equal(words.includes("штанга"), false)
@@ -349,6 +354,45 @@ test("угловая раздвижная 900×900: две двери к сво�
   assert.ok((svg.match(/data-part="track"/g) ?? []).length >= 2)
   assert.equal(validate(exampleCorner900).length, 0)
 })
+
+test("центр подписи стекла лежит внутри его полигона", () => {
+  for (const sketch of [exampleSlideSide, exampleSlideDoorLeft, exampleCorner900]) {
+    const svg = renderSheet(sketch)
+    const polys = new Map<string, { x: number; y: number }[]>()
+    for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
+      const attrs = match[1]
+      if (!attrs.includes('data-part="glass"')) continue
+      const id = /data-pane="([^"]+)"/.exec(attrs)?.[1]
+      const raw = /points="([^"]+)"/.exec(attrs)?.[1] ?? ""
+      if (!id) continue
+      polys.set(id, raw.trim().split(/\s+/).map((pair) => {
+        const [x, y] = pair.split(",").map(Number)
+        return { x, y }
+      }))
+    }
+    for (const match of svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
+      const attrs = match[1]
+      if (!attrs.includes('data-part="panel-label"')) continue
+      const id = /data-pane="([^"]+)"/.exec(attrs)?.[1] ?? ""
+      const x = Number(/x="([^"]+)"/.exec(attrs)?.[1])
+      const y = Number(/y="([^"]+)"/.exec(attrs)?.[1])
+      const poly = polys.get(id)
+      assert.ok(poly, `${id} нет полигона`)
+      assert.ok(pointInPolygon(x, y, poly!), `${sketch.layout} ${match[2].trim()} вне стекла`)
+    }
+  }
+})
+
+function pointInPolygon(x: number, y: number, poly: { x: number; y: number }[]): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]
+    const b = poly[j]
+    const cross = (a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x
+    if (cross) inside = !inside
+  }
+  return inside
+}
 
 test("AC-21 скоба 200–500 строится, вне диапазона нет", () => {
   for (const type of ["horizontal", "vertical"] as const) {
