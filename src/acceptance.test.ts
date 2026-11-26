@@ -16,7 +16,7 @@ import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./d
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
-import { dimensionConflicts, graphicClashes, hardwareConflicts, overlappingTexts, renderSheet, textBoxes } from "./draw/svg"
+import { dimensionConflicts, graphicClashes, hardwareConflicts, hardwareOutside, overlappingTexts, renderSheet, textBoxes } from "./draw/svg"
 
 test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", () => {
   const svg = renderSheet(exampleL970)
@@ -515,8 +515,14 @@ test("выноски ручки и полотенцесушителя, без п
 })
 
 test("размерные линии и стрелки не пересекают фурнитуру, кнопки не наезжают", () => {
-  const hits = hardwareConflicts(renderSheet(exampleCorner900))
+  const svg = renderSheet(exampleCorner900)
+  const hits = hardwareConflicts(svg)
   assert.deepEqual(hits, [], hits.join("; "))
+  const outside = hardwareOutside(svg)
+  assert.deepEqual(outside, [], outside.join("; "))
+  assert.match(svg, /data-depth="side"/)
+  assert.match(svg, /120 от края/)
+  assert.equal((svg.match(/data-shelf="1"/g) ?? []).length, 1)
   const model = resolve(exampleCorner900)
   assert.equal(model.handle?.type, "knob")
   if (model.handle?.type === "knob") {

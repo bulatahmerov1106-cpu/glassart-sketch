@@ -87,8 +87,14 @@ export function renderSheet(sketch: Sketch): string {
 
   if (model.handle?.type === "knob") {
     for (const at of model.handle.at) {
+      const host = knobHost(at, model.panes)
       const p = svgP(at)
-      parts.push(`<circle data-part="handle" data-type="knob" cx="${n(p.x)}" cy="${n(p.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
+      const id = host ? ` data-id="${host.id}"` : ""
+      if (host?.role === "return") {
+        parts.push(sideKnob(p, model.depthSign, host.id, polygonById(parts, host.id)))
+      } else {
+        parts.push(`<circle data-part="handle" data-type="knob"${id} cx="${n(p.x)}" cy="${n(p.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
+      }
     }
   }
   if (model.towel) {
@@ -151,7 +157,7 @@ export function renderSheet(sketch: Sketch): string {
   }
   for (const dim of model.dims) {
     const avoid = [...(dim.avoidHinges ? model.hinges.map(svgP) : []), ...(dim.avoid ?? []).map(svgP)]
-    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts, dim.clearRadius, dim.knobAt ? svgP(dim.knobAt) : undefined))
+    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts, dim.clearRadius, dim.knobAt ? svgP(dim.knobAt) : undefined, dim.shelf, dim.beside))
   }
   for (const fit of model.fittings) {
     if (!fit.label) continue
@@ -350,7 +356,7 @@ function trackBands(model: Model): { far: { a: V3; b: V3 }; near: { a: V3; b: V3
   return bands
 }
 
-function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = [], occupied: string[] = [], clearRadius = 0, knobAt?: P2): string {
+function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = [], occupied: string[] = [], clearRadius = 0, knobAt?: P2, shelf = false, beside?: "down"): string {
   const up = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const down = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const a = up(aSvg)
@@ -389,9 +395,12 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   const span = Math.hypot(b2.x - a2.x, b2.y - a2.y) || 1
   const dirx = (b2.x - a2.x) / span
   const diry = (b2.y - a2.y) / span
+  if (shelf) {
+    return slopeShelf(a2, b2, dirx, diry, label, sizePt)
+  }
   const t = Math.min(0.86, Math.max(0.14, along))
   const mid = { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t }
-  if (span < textW + 8) {
+  if (!shelf && span < textW + 6) {
     const snx = nx
     const sny = -ny
     const kept = retreatFromWalls(a2.x, a2.y, b2.x, b2.y, occupied.join("\n"))
@@ -411,7 +420,9 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
       arrowHead(tipA, { x: -kx, y: -ky }, style.dim),
       arrowHead(tipB, { x: kx, y: ky }, style.dim),
     ]
-    const side = clearCallout(mid, dirx, diry, snx, sny, plate, [...occupied, ...own])
+    const side = beside === "down"
+      ? { x: (a2.x + b2.x) / 2, y: Math.max(a2.y, b2.y) + plate.h / 2 + 2 }
+      : clearCallout(mid, dirx, diry, snx, sny, plate, [...occupied, ...own])
     return `<g data-part="dim" data-value="${label}">
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
@@ -460,6 +471,72 @@ function clearCallout(mid: P2, dirx: number, diry: number, snx: number, sny: num
     }
   }
   return best
+}
+
+function knobHost(at: V3, panes: Model["panes"]): Model["panes"][number] | undefined {
+  return panes.find((pane) => {
+    if (pane.role === "return") {
+      const y0 = Math.min(pane.a.y, pane.b.y)
+      const y1 = Math.max(pane.a.y, pane.b.y)
+      return Math.abs(at.x - pane.a.x) < 3 && at.y >= y0 - 1 && at.y <= y1 + 1
+    }
+    const x0 = Math.min(pane.a.x, pane.b.x)
+    const x1 = Math.max(pane.a.x, pane.b.x)
+    return Math.abs(at.y - pane.a.y) < 3 && at.x >= x0 - 1 && at.x <= x1 + 1
+  })
+}
+
+function sideKnob(center: P2, depthSign: -1 | 1, paneId: string, glass: P2[] | null): string {
+  const vx = depthSign * projection.k * COS
+  const vy = -projection.k * SIN
+  const angle = Math.atan2(vy, vx)
+  let radius = 4.2
+  const fit = (value: number) => ellipseInside(glass, center, value * projection.k, value, angle)
+  while (radius > 1.4 && !fit(radius)) radius -= 0.15
+  const rx = radius * projection.k
+  return `<ellipse data-part="handle" data-type="knob" data-depth="side" data-id="${paneId}" cx="${n(center.x)}" cy="${n(center.y)}" rx="${n(rx)}" ry="${n(radius)}" transform="rotate(${n(angle * 180 / Math.PI)} ${n(center.x)} ${n(center.y)})" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`
+}
+
+function ellipsePoints(center: P2, rx: number, ry: number, angle: number, pad = 0): P2[] {
+  const points: P2[] = []
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  for (let i = 0; i < 24; i++) {
+    const t = (i / 24) * Math.PI * 2
+    const lx = (rx + pad) * Math.cos(t)
+    const ly = (ry + pad) * Math.sin(t)
+    points.push({ x: center.x + lx * cos - ly * sin, y: center.y + lx * sin + ly * cos })
+  }
+  return points
+}
+
+function ellipseInside(glass: P2[] | null, center: P2, rx: number, ry: number, angle: number): boolean {
+  if (!glass) return true
+  return ellipsePoints(center, rx, ry, angle, 0.35).every((point) => pointInPoly(point.x, point.y, glass))
+}
+
+function slopeShelf(a2: P2, b2: P2, dirx: number, diry: number, label: string, sizePt: number): string {
+  const nx = -diry
+  const ny = dirx
+  const up = ny < 0 ? 1 : -1
+  const tick = (p: P2) => ({ x: p.x + nx * up * 2.6, y: p.y + ny * up * 2.6 })
+  const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 }
+  const lift = { x: mid.x + nx * up * 11, y: mid.y + ny * up * 11 }
+  const shelf = { x: lift.x + 10, y: lift.y - 4 }
+  const caption = `${label} от края`
+  const plate = textSize(caption, sizePt)
+  const textAt = { x: shelf.x + plate.w / 2 - 11, y: shelf.y - plate.h / 2 - 1.4 }
+  const ext = (p: P2, q: P2) =>
+    `<line data-part="dim-ext" data-dim-value="${label}" x1="${n(p.x)}" y1="${n(p.y)}" x2="${n(q.x)}" y2="${n(q.y)}" stroke="${style.dim}" stroke-width="0.16"/>`
+  return `<g data-part="dim" data-value="${label}" data-shelf="1">
+    ${ext(a2, tick(a2))}
+    ${ext(b2, tick(b2))}
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(a2.x)}" y1="${n(a2.y)}" x2="${n(b2.x)}" y2="${n(b2.y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(mid.x)}" y1="${n(mid.y)}" x2="${n(lift.x)}" y2="${n(lift.y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(lift.x)}" y1="${n(lift.y)}" x2="${n(shelf.x)}" y2="${n(shelf.y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    <rect data-part="dim-back" x="${n(textAt.x - plate.w / 2 - 0.6)}" y="${n(textAt.y - plate.h / 2 - 0.4)}" width="${n(plate.w + 1.2)}" height="${n(plate.h + 0.8)}" fill="#ffffff"/>
+    ${text(textAt.x, textAt.y, caption, sizePt, style.dim)}
+  </g>`
 }
 
 function knobLeader(knob: P2, tip: P2, label: string): string {
@@ -766,6 +843,51 @@ function polygonsOf(svg: string, part: string): P2[][] {
 
 /** Размерные линии не пересекают друг друга и не заходят на стену. Стрелки тоже не на стене. */
 /** Размерные линии и стрелки не пересекают фурнитуру. Кружки ручек не наезжают друг на друга. */
+/** Кнопка целиком внутри полигона своего стекла. */
+export function hardwareOutside(svg: string): string[] {
+  const glasses = new Map<string, P2[]>()
+  for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
+    if (!match[1].includes('data-part="glass"')) continue
+    const id = /data-id="([^"]+)"/.exec(match[1])?.[1]
+    const raw = /points="([^"]+)"/.exec(match[1])?.[1]
+    if (id && raw) glasses.set(id, pointList(raw))
+  }
+  const hits: string[] = []
+  for (const match of svg.matchAll(/<circle\b([^>]*)\/>/g)) {
+    if (!/data-part="handle"/.test(match[1]) || !/data-type="knob"/.test(match[1])) continue
+    const id = /data-id="([^"]+)"/.exec(match[1])?.[1] ?? ""
+    const glass = glasses.get(id)
+    if (!glass) continue
+    const cx = attrNum(match[1], "cx")
+    const cy = attrNum(match[1], "cy")
+    const r = attrNum(match[1], "r")
+    for (let i = 0; i < 16; i++) {
+      const t = (i / 16) * Math.PI * 2
+      const x = cx + Math.cos(t) * r
+      const y = cy + Math.sin(t) * r
+      if (!pointInPoly(x, y, glass)) {
+        hits.push(`${id} кружок`)
+        break
+      }
+    }
+  }
+  for (const match of svg.matchAll(/<ellipse\b([^>]*)\/>/g)) {
+    if (!/data-part="handle"/.test(match[1])) continue
+    const id = /data-id="([^"]+)"/.exec(match[1])?.[1] ?? ""
+    const glass = glasses.get(id)
+    if (!glass) continue
+    const cx = attrNum(match[1], "cx")
+    const cy = attrNum(match[1], "cy")
+    const rx = attrNum(match[1], "rx")
+    const ry = attrNum(match[1], "ry")
+    const angle = (Number(/rotate\(([^ )]+)/.exec(match[1])?.[1] ?? 0) * Math.PI) / 180
+    if (ellipsePoints({ x: cx, y: cy }, rx, ry, angle, 0.2).some((point) => !pointInPoly(point.x, point.y, glass))) {
+      hits.push(`${id} эллипс`)
+    }
+  }
+  return hits
+}
+
 export function hardwareConflicts(svg: string): string[] {
   const hits: string[] = []
   const knobs = [...svg.matchAll(/<circle\b([^>]*)\/>/g)]
@@ -804,6 +926,23 @@ export function hardwareConflicts(svg: string): string[] {
         return segmentHitsCircle(point.x, point.y, next.x, next.y, knob.x, knob.y, knob.r - 0.15)
       })
       if (inside || crosses) hits.push("стрелка × ручка")
+    }
+  }
+  const ellipses = [...svg.matchAll(/<ellipse\b([^>]*)\/>/g)]
+    .filter((match) => /data-part="handle"/.test(match[1]))
+    .map((match) => ({
+      x: attrNum(match[1], "cx"),
+      y: attrNum(match[1], "cy"),
+      rx: attrNum(match[1], "rx"),
+      ry: attrNum(match[1], "ry"),
+      angle: (Number(/rotate\(([^ )]+)/.exec(match[1])?.[1] ?? 0) * Math.PI) / 180,
+    }))
+  for (const line of dims) {
+    for (const ellipse of ellipses) {
+      const points = ellipsePoints({ x: ellipse.x, y: ellipse.y }, ellipse.rx, ellipse.ry, ellipse.angle)
+      if (points.some((point) => segmentHitsCircle(line.x1, line.y1, line.x2, line.y2, point.x, point.y, 0.35))) {
+        hits.push(`${line.value} × ручка`)
+      }
     }
   }
   for (let i = 0; i < knobs.length; i++) {

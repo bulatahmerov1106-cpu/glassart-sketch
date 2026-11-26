@@ -51,7 +51,7 @@ export type Model = {
   returnUProfile: Seg | null
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
-  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3 }[]
+  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3; shelf?: boolean; beside?: "down" }[]
   extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string }[]
   towel: Seg | null
   mark449: V3 | null
@@ -921,8 +921,8 @@ function pushHardwareDims(
     z = center.z + 170
   }
   dims.push(axis === "x"
-    ? { a: z0(lead, center.y, z), b: z0(center.x, center.y, z), text: String(Math.round(along)), offset: short ? 4 : 9 }
-    : { a: z0(center.x, lead, z), b: z0(center.x, center.y, z), text: String(Math.round(along)), offset: short ? 4 : 16 })
+    ? { a: z0(lead, center.y, z), b: z0(center.x, center.y, z), text: String(Math.round(along)), offset: short ? 4 : 9, beside: bar?.cornerCallout === "below" ? "down" as const : undefined }
+    : { a: z0(center.x, lead, z), b: z0(center.x, center.y, z), text: String(Math.round(along)), offset: short ? 4 : 16, shelf: bar?.cornerCallout === "above" })
 }
 
 function slideBar(door: Pane, fixed: Pane | undefined, edge: number, z: number, length: number, type: "horizontal" | "vertical"): Seg {
