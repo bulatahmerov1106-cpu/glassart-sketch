@@ -107,6 +107,11 @@ export const style = {
   bar: "#4A545C",
   barDark: "#2E363C",
   handle: "#2A2A2A",
+  /** Кнопка на листе: диаметр 4,4 мм, серый металл, не белая «дыра». */
+  knobPaperRadius: 2.2,
+  knobFill: "#9aa3ad",
+  knobStroke: "#3d4650",
+  knobShine: "#f4f6f8",
   muted: "#555555",
   /** Условная толщина торца на чертеже, мм мира. */
   thicknessVisualMm: 18,

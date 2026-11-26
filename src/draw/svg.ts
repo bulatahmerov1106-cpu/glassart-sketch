@@ -100,10 +100,10 @@ export function renderSheet(sketch: Sketch): string {
         const spot = sideCircleCenter(glass, frontKnob?.p.y ?? knob.p.y, jointX)
         sideKnobPaper = spot
         sideCornerX = glass ? Math.max(...glass.map((point) => point.x)) : knob.p.x
-        parts.push(`<circle data-part="handle" data-type="knob"${id} cx="${n(spot.x)}" cy="${n(spot.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
+        parts.push(knobMark(spot.x, spot.y, id))
       } else {
         frontKnobPaper = knob.p
-        parts.push(`<circle data-part="handle" data-type="knob"${id} cx="${n(knob.p.x)}" cy="${n(knob.p.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
+        parts.push(knobMark(knob.p.x, knob.p.y, id))
       }
     }
   }
@@ -169,7 +169,7 @@ export function renderSheet(sketch: Sketch): string {
     if (dim.shelf && sideKnobPaper && sideCornerX != null) {
       const joint = parts.find((part) => part.includes('data-part="joint"'))
       const jointX = joint ? Number(/x1="([^"]+)"/.exec(joint)?.[1]) : null
-      const caption = flatOffsetDim(sideCornerX, sideKnobPaper.x, sideKnobPaper.y + 4.2 + 26, dim.text)
+      const caption = flatOffsetDim(sideCornerX, sideKnobPaper.x, sideKnobPaper.y + style.knobPaperRadius + 28, dim.text)
       parts.push(caption.markup)
       if (jointX != null) openJoint(parts, jointX, caption.top, caption.bottom)
       continue
@@ -509,11 +509,20 @@ function knobHost(at: V3, panes: Model["panes"]): Model["panes"][number] | undef
   })
 }
 
+function knobMark(cx: number, cy: number, id: string): string {
+  const radius = style.knobPaperRadius
+  const shine = { x: cx - radius * 0.32, y: cy - radius * 0.36 }
+  return `<g data-part="knob">
+    <circle data-part="handle" data-type="knob"${id} cx="${n(cx)}" cy="${n(cy)}" r="${n(radius)}" fill="${style.knobFill}" stroke="${style.knobStroke}" stroke-width="0.28"/>
+    <circle data-part="knob-shine" cx="${n(shine.x)}" cy="${n(shine.y)}" r="${n(radius * 0.28)}" fill="${style.knobShine}"/>
+  </g>`
+}
+
 function sideCircleCenter(glass: P2[] | null, cy: number, jointX: number | null): P2 {
   if (!glass?.length) return { x: 0, y: cy }
   const left = Math.min(...glass.map((point) => point.x))
   const right = Math.max(...glass.map((point) => point.x))
-  const radius = 4.2
+  const radius = style.knobPaperRadius
   let best = (left + right) / 2
   let bestGap = -Infinity
   for (let cx = left + radius + 0.4; cx <= right - radius - 0.4; cx += 0.05) {
@@ -537,8 +546,8 @@ function sideCircleCenter(glass: P2[] | null, cy: number, jointX: number | null)
 }
 
 function paperHeightDim(knob: P2, floorY: number, label: string, side: 1 | -1): string {
-  const radius = 4.2
-  const x = knob.x + side * (radius + 9)
+  const radius = style.knobPaperRadius
+  const x = knob.x + side * 13.2
   const top = knob.y
   const bottom = floorY
   const sizePt = 9
@@ -612,7 +621,7 @@ function knobLeader(knob: P2, tip: P2, label: string): string {
   const dx = tip.x - knob.x
   const dy = tip.y - knob.y
   const len = Math.hypot(dx, dy) || 1
-  const rim = { x: knob.x + (dx / len) * 5.2, y: knob.y + (dy / len) * 5.2 }
+  const rim = { x: knob.x + (dx / len) * (style.knobPaperRadius + 1), y: knob.y + (dy / len) * (style.knobPaperRadius + 1) }
   return `<line data-part="dim-ext" data-dim-value="${label}" x1="${n(rim.x)}" y1="${n(rim.y)}" x2="${n(tip.x)}" y2="${n(tip.y)}" stroke="${style.dim}" stroke-width="0.16" stroke-dasharray="1.15 0.75"/>`
 }
 

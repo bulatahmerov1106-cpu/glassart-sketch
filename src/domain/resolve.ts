@@ -911,7 +911,7 @@ function pushHardwareDims(
       offset: axis === "y" ? 22 : (short ? 18 : 8),
       along: axis === "x" ? 0.24 : 0.4,
       avoid: [heightClear(center, lead, axis)],
-      clearRadius: bar?.knob ? 4.2 : undefined,
+      clearRadius: bar?.knob ? style.knobPaperRadius : undefined,
     })
   }
   if (along < 1) return
