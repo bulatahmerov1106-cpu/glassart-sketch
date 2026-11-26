@@ -1,5 +1,5 @@
 import { handleLimits } from "@/config"
-import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall, type V3 } from "@/domain/resolve"
+import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
 export type IssueCode = "E-REQ" | "E-POS" | "E-RANGE" | "E-CFG"
@@ -62,10 +62,11 @@ export function validate(sketch: Sketch): Issue[] {
     }
   }
 
-  const handle = sketch.handle
-  if (handle && (handle.type === "horizontal" || handle.type === "vertical")) {
+  const specs = sketch.handles ?? (sketch.handle ? [sketch.handle] : [])
+  for (const handle of specs) {
+    if (handle.type !== "horizontal" && handle.type !== "vertical" && handle.type !== "towel") continue
     if (handle.length == null || Number.isNaN(handle.length)) {
-      errors.push({ code: "E-RANGE", message: "Укажите длину скобы от 200 до 500 мм." })
+      errors.push({ code: "E-RANGE", message: `Укажите длину от ${handleLimits.min} до ${handleLimits.max} мм.` })
     } else if (handle.length < handleLimits.min || handle.length > handleLimits.max) {
       errors.push({ code: "E-RANGE", message: `Длина скобы: от ${handleLimits.min} до ${handleLimits.max} мм.` })
     }
@@ -118,34 +119,28 @@ export function warnings(sketch: Sketch): string[] {
 }
 
 function handleFitWarnings(sketch: Sketch): string[] {
-  if (!sketch.handle || sketch.layout === "walkin") return []
+  if (!sketch.handle && !sketch.handles?.length && !sketch.towelRail?.on) return []
   const model = resolve(sketch)
-  if (!model.handle) return []
-  const doors = model.panes.filter((pane) => pane.kind === "door" || pane.kind === "sliding")
-  if (!doors.length) return []
   const pieces = handlePieces(model.handle, model.grips)
+  if (!pieces.length) return []
   const notes = new Set<string>()
   for (const piece of pieces) {
-    const door = doors.reduce((best, pane) => {
-      const mid = { x: (piece.a.x + piece.b.x) / 2, y: (piece.a.y + piece.b.y) / 2 }
-      const here = Math.hypot(mid.x - (pane.a.x + pane.b.x) / 2, mid.y - (pane.a.y + pane.b.y) / 2)
-      const prev = Math.hypot(mid.x - (best.a.x + best.b.x) / 2, mid.y - (best.a.y + best.b.y) / 2)
-      return here < prev ? pane : best
-    })
-    const along = door.role === "return" ? "y" : "x"
-    const doorMin = Math.min(door.a[along], door.b[along])
-    const doorMax = Math.max(door.a[along], door.b[along])
+    const host = hostPane(piece, model.panes)
+    if (!host) continue
+    const along = host.role === "return" ? "y" : "x"
+    const hostMin = Math.min(host.a[along], host.b[along])
+    const hostMax = Math.max(host.a[along], host.b[along])
     const pieceMin = Math.min(piece.a[along], piece.b[along])
     const pieceMax = Math.max(piece.a[along], piece.b[along])
     const zMin = Math.min(piece.a.z, piece.b.z)
     const zMax = Math.max(piece.a.z, piece.b.z)
-    if (pieceMin < doorMin - 0.5 || pieceMax > doorMax + 0.5 || zMin < -0.5 || zMax > sketch.height + 0.5) {
+    if (pieceMin < hostMin - 0.5 || pieceMax > hostMax + 0.5 || zMin < -0.5 || zMax > sketch.height + 0.5) {
       notes.add("Ручка выходит за стекло. Увеличьте отступ от края или укоротите планку.")
     }
-    const fixed = model.panes.find((pane) => pane.kind === "fixed" && pane.role === door.role)
-    if (fixed && door.kind === "sliding") {
-      const overlapMin = Math.max(doorMin, Math.min(fixed.a[along], fixed.b[along]))
-      const overlapMax = Math.min(doorMax, Math.max(fixed.a[along], fixed.b[along]))
+    const fixed = model.panes.find((pane) => pane.kind === "fixed" && pane.role === host.role)
+    if (fixed && host.kind === "sliding") {
+      const overlapMin = Math.max(hostMin, Math.min(fixed.a[along], fixed.b[along]))
+      const overlapMax = Math.min(hostMax, Math.max(fixed.a[along], fixed.b[along]))
       if (overlapMax - overlapMin > 1 && pieceMax > overlapMin + 0.5 && pieceMin < overlapMax - 0.5) {
         notes.add("Ручка попадает в зону нахлёста. Сдвиньте её к ведущему краю.")
       }
@@ -154,10 +149,27 @@ function handleFitWarnings(sketch: Sketch): string[] {
   return [...notes]
 }
 
+function hostPane(piece: { a: { x: number; y: number; z: number }; b: { x: number; y: number; z: number } }, panes: ReturnType<typeof resolve>["panes"]) {
+  const mid = { x: (piece.a.x + piece.b.x) / 2, y: (piece.a.y + piece.b.y) / 2 }
+  const ranked = panes.map((pane) => {
+    const along = pane.role === "return" ? "y" : "x"
+    const at = along === "x" ? mid.x : mid.y
+    const min = Math.min(pane.a[along], pane.b[along])
+    const max = Math.max(pane.a[along], pane.b[along])
+    const plane = pane.role === "return" ? Math.abs(mid.x - pane.a.x) : Math.abs(mid.y - pane.a.y)
+    const inside = at >= min - 1 && at <= max + 1
+    return { pane, inside, plane }
+  })
+  const inside = ranked.filter((item) => item.inside).sort((a, b) => a.plane - b.plane)
+  if (inside.length) return inside[0].pane
+  return ranked.sort((a, b) => a.plane - b.plane)[0]?.pane
+}
+
 function handlePieces(
-  handle: NonNullable<ReturnType<typeof resolve>["handle"]>,
-  grips: { a: V3; b: V3 }[],
-): { a: V3; b: V3 }[] {
-  if (handle.type === "knob") return handle.at.map((at) => ({ a: at, b: at }))
+  handle: ReturnType<typeof resolve>["handle"],
+  grips: { a: { x: number; y: number; z: number }; b: { x: number; y: number; z: number } }[],
+): { a: { x: number; y: number; z: number }; b: { x: number; y: number; z: number } }[] {
+  if (!handle) return grips
+  if (handle.type === "knob") return [...handle.at.map((at) => ({ a: at, b: at })), ...grips]
   return grips.length ? grips : [{ a: handle.a, b: handle.b }]
 }

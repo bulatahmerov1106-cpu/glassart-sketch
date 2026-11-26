@@ -25,7 +25,8 @@ export function parseSketch(raw: unknown): { sketch: Sketch | null; errors: stri
     return: incoming.return ?? (incoming.layout === "L" || incoming.layout === "corner_slide" ? base.return : undefined),
     corner: incoming.layout === "corner_slide" ? { ...base.corner, ...incoming.corner } : undefined,
     slide: incoming.layout === "slide_line" ? { ...base.slide!, ...incoming.slide } : undefined,
-    handle: { type: "horizontal", ...base.handle, ...incoming.handle },
+    handles: incoming.handles ?? base.handles,
+    handle: incoming.handles ? undefined : { type: "horizontal", ...base.handle, ...incoming.handle },
     bar: { mode: "none", ...base.bar, ...incoming.bar },
     sheet: { ...base.sheet, ...incoming.sheet },
   }

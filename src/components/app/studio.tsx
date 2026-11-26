@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cornerSlide, glassThicknesses, glassTypes, hardwareColors, handleLimits, slide as slideCfg, slideHandle } from "@/config"
 import { exampleById, examples } from "@/domain/examples"
+import { blankHandle, glassChoices, handlesOf } from "@/domain/handles"
 import { viewName } from "@/domain/filename"
 import { autoHingeCount } from "@/domain/hinges"
 import { parseSketch } from "@/domain/parse"
 import { cornerSideGlass, slidingGlassWidth, slidingOverall, swingBarOffset } from "@/domain/resolve"
 import { STEPS } from "@/domain/steps"
-import type { BarMode, HandleType, Layout, Panel, Side, Sketch } from "@/domain/types"
+import type { BarMode, HandleSpec, HandleType, Layout, Panel, Side, Sketch } from "@/domain/types"
 import { validate, warnings } from "@/domain/validate"
 import { copyPng, downloadPdf, downloadPng } from "@/draw/export"
 import { renderSheet } from "@/draw/svg"
@@ -39,16 +40,10 @@ export function Studio() {
     if (id === "contracts") {
       const loaded = exampleById("slide-side")
       if (loaded) {
-        loaded.handle = { type: "vertical", length: 620, model: "R 620", edge_offset: 60, center_height: 1000 }
-        loaded.towelRail = {
-          on: true,
-          place: "fixed",
-          orientation: "horizontal",
-          length: 470,
-          model: "W Paterno 470",
-          edge_offset: 300,
-          center_height: 1200,
-        }
+        loaded.handles = [
+          { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
+          { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+        ]
         setSketch(loaded)
       }
     } else if (id) {
@@ -384,83 +379,58 @@ function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: S
 }
 
 function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
-  const sliding = sketch.layout === "slide_line" || sketch.layout === "corner_slide"
-  const handle = sketch.handle ?? {
-    type: sliding ? "knob" as HandleType : "horizontal",
-    length: handleLimits.defaultLength,
-    edge_offset: sliding ? slideHandle.edgeOffsetMm : handleLimits.edgeOffset,
-    center_height: sliding ? slideHandle.heightMm : handleLimits.centerHeight,
-  }
-  const set = (patch: Partial<NonNullable<Sketch["handle"]>>) => onChange({ ...sketch, handle: { ...handle, ...patch } })
-  const length = handle.length ?? handleLimits.defaultLength
-  const edge = swingBarOffset({ ...handle, length }, sliding)
-  const height = typeof handle.center_height === "number" ? handle.center_height : (sliding ? slideHandle.heightMm : handleLimits.centerHeight)
-  const autoEdge = !sliding && handle.type === "horizontal" && !handle.edge_manual
+  const choices = glassChoices(sketch)
+  const items = handlesOf(sketch)
+  const commit = (handles: HandleSpec[]) => onChange({ ...sketch, handles, handle: undefined, towelRail: undefined })
+  const patchAt = (index: number, patch: Partial<HandleSpec>) => commit(items.map((item, i) => i === index ? { ...item, ...patch } : item))
   return (
     <div className="space-y-4">
-      <Field label="Тип">
-        <Toggle value={handle.type} options={[["knob", "Кнопка"], ["horizontal", "Горизонтальная планка"], ["vertical", "Вертикальная планка"]]} onChange={(type) => set({ type: type as HandleType, length: handle.length ?? handleLimits.defaultLength })} />
-      </Field>
-      {handle.type !== "knob" && (
-        <Field label={`Длина планки, ${handleLimits.min}–${handleLimits.max} мм`}>
-          <Slider min={handleLimits.min} max={handleLimits.max} step={10} value={[length]} onValueChange={(value) => set({ length: Array.isArray(value) ? value[0] : value })} />
-          <Input className="h-10" type="number" min={handleLimits.min} max={handleLimits.max} value={length} onChange={(event) => set({ length: Number(event.target.value) })} />
-        </Field>
-      )}
-      <MmField label="От края двери, мм" value={edge} onChange={(edge_offset) => set({ edge_offset, edge_manual: true })} />
-      {autoEdge && <p className="text-sm text-[#6d665c]">Край планки в {handleLimits.edgeOffset} мм от притвора. Отступ пересчитается, если изменить длину.</p>}
-      <MmField label="Высота от пола, мм" value={height} onChange={(center_height) => set({ center_height })} />
-      {handle.type !== "knob" && (
-        <Field label="Модель, необязательно">
-          <Input className="h-10" value={handle.model ?? ""} placeholder="R 620" onChange={(event) => set({ model: event.target.value })} />
-        </Field>
-      )}
-      <p className="text-sm text-[#6d665c]">Для планки отсчёт идёт по центру. У раздвижной край — ведущий, напротив нахлёста. У распашной — край притвора. Модель печатается у ручки.</p>
-      {sketch.layout !== "walkin" && <TowelFields sketch={sketch} onChange={onChange} />}
-    </div>
-  )
-}
-
-function TowelFields({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
-  const rail = sketch.towelRail ?? {
-    on: false,
-    place: "fixed" as const,
-    side: "front" as const,
-    orientation: "horizontal" as const,
-    length: 470,
-    model: "",
-    edge_offset: 300,
-    center_height: 1200,
-  }
-  const set = (patch: Partial<NonNullable<Sketch["towelRail"]>>) => onChange({ ...sketch, towelRail: { ...rail, ...patch } })
-  return (
-    <div className="space-y-3 rounded-lg border border-border p-3">
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={rail.on} onChange={(event) => set({ on: event.target.checked })} />
-        Полотенцесушитель
-      </label>
-      {rail.on && (
-        <>
-          <Field label="Где">
-            <Toggle value={rail.place} options={[["fixed", "Неподвижное стекло"], ["door", "Дверь"]]} onChange={(place) => set({ place: place as "fixed" | "door" })} />
-          </Field>
-          {sketch.layout === "corner_slide" && (
-            <Field label="Сторона">
-              <Toggle value={rail.side ?? "front"} options={[["front", "Фронт"], ["return", "Бок"]]} onChange={(side) => set({ side: side as "front" | "return" })} />
+      {items.length === 0 && <p className="text-sm text-[#6d665c]">Ручек нет. Добавьте кнопку, планку или полотенцесушитель.</p>}
+      {items.map((handle, index) => {
+        const onSwingDoor = sketch.layout === "L" && choices.find((choice) => choice.id === handle.target)?.kind === "door"
+        const length = handle.length ?? handleLimits.defaultLength
+        const edge = swingBarOffset(handle, !(onSwingDoor && handle.type === "horizontal"))
+        const height = typeof handle.center_height === "number" ? handle.center_height : (onSwingDoor ? handleLimits.centerHeight : slideHandle.heightMm)
+        const autoEdge = onSwingDoor && handle.type === "horizontal" && !handle.edge_manual
+        const bar = handle.type === "horizontal" || handle.type === "vertical" || handle.type === "towel"
+        return (
+          <div key={`${handle.target}-${index}`} className="space-y-3 rounded-lg border border-border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium">Ручка {index + 1}</p>
+              <Button type="button" variant="outline" className="h-8 bg-white" onClick={() => commit(items.filter((_, i) => i !== index))}>Удалить</Button>
+            </div>
+            <Field label="Стекло">
+              <select className="h-10 w-full rounded-md border border-border bg-white px-2 text-sm" value={handle.target} onChange={(event) => patchAt(index, { target: event.target.value })}>
+                {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+              </select>
             </Field>
-          )}
-          <Field label="Положение">
-            <Toggle value={rail.orientation} options={[["horizontal", "Горизонтальный"], ["vertical", "Вертикальный"]]} onChange={(orientation) => set({ orientation: orientation as "horizontal" | "vertical" })} />
-          </Field>
-          <MmField label="Длина" value={rail.length} onChange={(length) => set({ length })} />
-          <Field label="Модель, необязательно">
-            <Input className="h-10" value={rail.model ?? ""} placeholder="W Paterno 470" onChange={(event) => set({ model: event.target.value })} />
-          </Field>
-          <MmField label="От края стекла, мм" value={rail.edge_offset} onChange={(edge_offset) => set({ edge_offset })} />
-          <MmField label="Высота от пола, мм" value={rail.center_height} onChange={(center_height) => set({ center_height })} />
-          <p className="text-sm text-[#6d665c]">Отсчёт до середины. У глухого — от края у стены, у двери — от ведущего края.</p>
-        </>
-      )}
+            <Field label="Тип">
+              <Toggle value={handle.type} options={[["knob", "Кнопка"], ["horizontal", "Горизонтальная планка"], ["vertical", "Вертикальная планка"], ["towel", "Полотенцесушитель"]]} onChange={(type) => patchAt(index, { type: type as HandleType, orientation: type === "towel" ? (handle.orientation ?? "horizontal") : handle.orientation, length })} />
+            </Field>
+            {handle.type === "towel" && (
+              <Field label="Ориентация">
+                <Toggle value={handle.orientation ?? "horizontal"} options={[["horizontal", "Горизонтальный"], ["vertical", "Вертикальный"]]} onChange={(orientation) => patchAt(index, { orientation: orientation as "horizontal" | "vertical" })} />
+              </Field>
+            )}
+            {bar && (
+              <Field label={`Длина, ${handleLimits.min}–${handleLimits.max} мм`}>
+                <Slider min={handleLimits.min} max={handleLimits.max} step={10} value={[length]} onValueChange={(value) => patchAt(index, { length: Array.isArray(value) ? value[0] : value })} />
+                <Input className="h-10" type="number" min={handleLimits.min} max={handleLimits.max} value={length} onChange={(event) => patchAt(index, { length: Number(event.target.value) })} />
+              </Field>
+            )}
+            <MmField label="От края стекла, мм" value={edge} onChange={(edge_offset) => patchAt(index, { edge_offset, edge_manual: true })} />
+            {autoEdge && <p className="text-sm text-[#6d665c]">Край планки в {handleLimits.edgeOffset} мм от притвора. Отступ пересчитается, если изменить длину.</p>}
+            <MmField label="Высота от пола до середины, мм" value={height} onChange={(center_height) => patchAt(index, { center_height })} />
+            {bar && (
+              <Field label="Модель, необязательно">
+                <Input className="h-10" value={handle.model ?? ""} placeholder={handle.type === "towel" ? "W Paterno 470" : "R 620"} onChange={(event) => patchAt(index, { model: event.target.value })} />
+              </Field>
+            )}
+          </div>
+        )
+      })}
+      <Button type="button" variant="outline" className="h-10 bg-white" onClick={() => commit([...items, blankHandle(sketch)])}>+ добавить ручку</Button>
+      <p className="text-sm text-[#6d665c]">Для планки отсчёт идёт по центру. У раздвижной край — ведущий, напротив нахлёста. У распашной — край притвора, у глухого — край у стены. Полотенцесушитель рисуется планкой и подписывается «ручка-полотенцесушитель».</p>
     </div>
   )
 }

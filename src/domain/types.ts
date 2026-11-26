@@ -2,7 +2,23 @@ export type Layout = "L" | "slide_line" | "walkin" | "corner_slide"
 export type PanelKind = "door" | "fixed"
 export type HingesCount = "auto" | number
 export type BarMode = "none" | "wall_90" | "wall_45" | "along_180"
-export type HandleType = "knob" | "horizontal" | "vertical"
+export type HandleType = "knob" | "horizontal" | "vertical" | "towel"
+
+/** Одна ручка на конкретном стекле. Полотенцесушитель — тот же элемент, другой тип. */
+export type HandleSpec = {
+  /** Идентификатор стекла из glassChoices. */
+  target: string
+  type: HandleType
+  /** Для полотенцесушителя: как рисовать планку. */
+  orientation?: "horizontal" | "vertical"
+  length?: number
+  /** Печатается у ручки. У полотенцесушителя — после «ручка-полотенцесушитель». */
+  model?: string
+  edge_offset?: number
+  /** Менеджер ввёл отступ сам. Пока не задано, у распашной горизонтальной планки отступ = длина / 2 + 40. */
+  edge_manual?: boolean
+  center_height?: number | "mid"
+}
 export type Side = "left" | "right"
 
 export type Panel = {
@@ -47,6 +63,8 @@ export type Sketch = {
     bottom_u_profile?: boolean
     seals?: { outer_212?: boolean; inner_215?: boolean }
   }
+  /** Список ручек. Если задан, поле handle не используется. */
+  handles?: HandleSpec[]
   handle?: {
     type: HandleType
     length?: number
@@ -57,7 +75,7 @@ export type Sketch = {
     edge_manual?: boolean
     center_height?: number | "mid"
   }
-  /** Необязательный полотенцесушитель. Размеры до середины, как у ручки. */
+  /** Старое поле. Новые эскизы держат полотенцесушитель в handles с type "towel". */
   towelRail?: {
     on: boolean
     place: "fixed" | "door"

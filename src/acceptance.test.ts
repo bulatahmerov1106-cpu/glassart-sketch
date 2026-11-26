@@ -142,7 +142,7 @@ test("AC-11 без штанги её нет; 45° — диагональ, L=D/co
 
 test("AC-12 мастер из 8 шагов и три кнопки", () => {
   assert.deepEqual(STEPS.map((step) => step.title), [
-    "Форма", "Размеры", "Двери и глухие", "Открывание", "Фурнитура", "Ручка", "Стекло", "Предпросмотр",
+    "Форма", "Размеры", "Двери и глухие", "Открывание", "Фурнитура", "Ручки", "Стекло", "Предпросмотр",
   ])
   const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
   assert.match(ui, /Скопировать картинку/)
@@ -403,8 +403,8 @@ test("ручка раздвижной у ведущего края, не по ц
   assert.equal(warnings(exampleSlideSide).some((note) => note.startsWith("Ручка")), false)
   assert.equal(texts(renderSheet(exampleSlideSide)).includes("ручка"), false)
   const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
-  assert.match(ui, /От края двери, мм/)
-  assert.match(ui, /Высота от пола, мм/)
+  assert.match(ui, /От края стекла, мм/)
+  assert.match(ui, /Высота от пола до середины, мм/)
   assert.match(ui, /Горизонтальная планка/)
   assert.match(ui, /Вертикальная планка/)
 })
@@ -450,16 +450,10 @@ function pointInPolygon(x: number, y: number, poly: { x: number; y: number }[]):
 
 test("выноски ручки и полотенцесушителя, без подписи прохода", () => {
   const sketch = structuredClone(exampleSlideSide)
-  sketch.handle = { type: "vertical", length: 620, model: "R 620", edge_offset: 60, center_height: 1000 }
-  sketch.towelRail = {
-    on: true,
-    place: "fixed",
-    orientation: "horizontal",
-    length: 470,
-    model: "W Paterno 470",
-    edge_offset: 300,
-    center_height: 1200,
-  }
+  sketch.handles = [
+    { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
+    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+  ]
   const svg = renderSheet(sketch)
   const words = texts(svg)
   assert.ok(words.some((word) => word.includes("ширина двери 640")))
@@ -468,24 +462,17 @@ test("выноски ручки и полотенцесушителя, без п
   assert.ok(words.includes("1000"))
   assert.ok(words.includes("60"))
   assert.ok(words.includes("R 620"))
-  assert.ok(words.some((word) => word.includes("полотенцесушитель W Paterno 470")))
-  assert.match(svg, /data-part="towel"/)
+  assert.ok(words.some((word) => word.includes("ручка-полотенцесушитель W Paterno 470")))
   assert.equal(validate(sketch).length, 0)
   assert.equal(graphicClashes(svg).length, 0)
 })
 
 test("короткая выноска не пересекает стрелку и ручку", () => {
   const sketch = structuredClone(exampleSlideSide)
-  sketch.handle = { type: "vertical", length: 620, model: "R 620", edge_offset: 60, center_height: 1000 }
-  sketch.towelRail = {
-    on: true,
-    place: "fixed",
-    orientation: "horizontal",
-    length: 470,
-    model: "W Paterno 470",
-    edge_offset: 300,
-    center_height: 1200,
-  }
+  sketch.handles = [
+    { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
+    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+  ]
   const clashes = graphicClashes(renderSheet(sketch))
   assert.deepEqual(clashes.filter((item) => /стрелка|ручка/.test(item)), [], clashes.join("; "))
 })
