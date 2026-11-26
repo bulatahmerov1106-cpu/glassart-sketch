@@ -54,13 +54,15 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(`<line data-part="${alt.kind}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.7"/>`)
     parts.push(text((a.x + b.x) / 2, (a.y + b.y) / 2 + 3.2, alt.kind === "101-A" ? "101-А" : "101-2", 6.2, style.muted))
   }
+  const rollers = model.rollers.map(svgP)
   if (model.track) {
     const a = svgP(model.track.a)
     const b = svgP(model.track.b)
     parts.push(`<line data-part="track" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`)
+    const label = trackLabel(a, b, rollers)
+    parts.push(text(label.x, label.y, "трек", 8, style.barDark, `data-part="label"`))
   }
-  for (const roller of model.rollers) {
-    const p = svgP(roller)
+  for (const p of rollers) {
     parts.push(`<circle data-part="roller" cx="${n(p.x)}" cy="${n(p.y)}" r="2.1" fill="${style.barDark}" stroke="${style.edge}" stroke-width="0.2"/>`)
   }
   for (const seal of model.seals) {
@@ -90,8 +92,8 @@ export function renderSheet(sketch: Sketch): string {
       const glass = { ...end, y: 0 }
       const g = svgP(glass)
       const e = svgP(end)
-      parts.push(`<line x1="${n(g.x)}" y1="${n(g.y)}" x2="${n(e.x)}" y2="${n(e.y)}" stroke="${style.handle}" stroke-width="1.15"/>`)
-      parts.push(`<circle cx="${n(e.x)}" cy="${n(e.y)}" r="0.9" fill="${style.handle}"/>`)
+      parts.push(`<line data-part="handle" x1="${n(g.x)}" y1="${n(g.y)}" x2="${n(e.x)}" y2="${n(e.y)}" stroke="${style.handle}" stroke-width="1.15"/>`)
+      parts.push(`<circle data-part="handle" cx="${n(e.x)}" cy="${n(e.y)}" r="0.9" fill="${style.handle}"/>`)
     }
   }
 
@@ -100,11 +102,13 @@ export function renderSheet(sketch: Sketch): string {
     const b = svgP(model.swingArrow.to)
     const mid = svgP(model.swingArrow.labelAt)
     const c = { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) - 7 }
+    const arc = quadraticPoints(a, c, b)
     parts.push(
-      `<path data-part="opening" d="M ${n(a.x)} ${n(a.y)} Q ${n(c.x)} ${n(c.y)} ${n(b.x)} ${n(b.y)}" fill="none" stroke="${style.accent}" stroke-width="0.42"/>`,
+      `<polyline data-part="opening" fill="none" stroke="${style.accent}" stroke-width="0.42" points="${arc.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}"/>`,
     )
     parts.push(arrowHead(b, { x: b.x - c.x, y: b.y - c.y }, style.accent))
-    parts.push(text(mid.x, mid.y, model.swingArrow.label, 7.4, style.accent))
+    const word = nudgeLabel(mid, model.swingArrow.label, 7.4, parts, mid)
+    parts.push(text(word.x, word.y, model.swingArrow.label, 7.4, style.accent))
   }
   for (const arrow of model.slideArrows) {
     const a = svgP(arrow.a)
@@ -125,11 +129,6 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(
       `<rect data-part="fitting" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - fit.size / 2)}" y="${n(p.y - fit.size / 2)}" width="${fit.size}" height="${fit.size}" fill="${style.barDark}" stroke="#1A1A1A" stroke-width="0.2"/>`,
     )
-    if (fit.label) {
-      const dx = fit.labelAt === "side" ? -14 : 0
-      const dy = fit.labelAt === "below" ? 8 : fit.labelAt === "side" ? 11 : 7
-      parts.push(text(p.x + dx, p.y + dy, fit.label, 6.8, style.barDark))
-    }
   }
   if (model.cornerJoint) {
     const p = svgP(model.cornerJoint)
@@ -138,18 +137,25 @@ export function renderSheet(sketch: Sketch): string {
       `<rect data-part="corner-joint" data-x="${n(model.cornerJoint.x)}" data-y="${n(model.cornerJoint.y)}" data-z="${n(model.cornerJoint.z)}" x="${n(p.x - s / 2)}" y="${n(p.y - s / 2)}" width="${s}" height="${s}" fill="${style.barDark}" stroke="#1A1A1A" stroke-width="0.22"/>`,
     )
   }
-
+  for (const dim of model.dims) {
+    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, dim.avoidHinges ? model.hinges.map(svgP) : []))
+  }
+  for (const fit of model.fittings) {
+    if (!fit.label) continue
+    const anchor = svgP(fit.at)
+    const placed = nudgeLabel(anchor, fit.label, 6.8, parts, { x: anchor.x, y: anchor.y + 12 })
+    parts.push(text(placed.x, placed.y, fit.label, 6.8, style.barDark))
+  }
   for (const pane of model.panes) {
     const p = svgP(pane.labelAt)
-    parts.push(text(p.x, p.y, pane.label, 9, style.accent2, `data-part="panel-label"`))
+    const placed = nudgeLabel(p, pane.label, 9, parts, p)
+    parts.push(text(placed.x, placed.y, pane.label, 9, style.accent2, `data-part="panel-label"`))
   }
   for (const extra of model.extraLabels) {
     const p = svgP(extra.at)
-    const dy = extra.dy ?? 0
-    parts.push(text(p.x, p.y - dy, extra.text, 8, style.barDark, `data-part="label"`))
-  }
-  for (const dim of model.dims) {
-    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset))
+    const preferred = { x: p.x, y: p.y - (extra.dy ?? 0) }
+    const placed = nudgeLabel(preferred, extra.text, 8, parts, preferred)
+    parts.push(text(placed.x, placed.y, extra.text, 8, style.barDark, `data-part="label"`))
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" data-part="sheet" data-layout="${sketch.layout}" viewBox="0 0 ${sheet.widthMm} ${sheet.heightMm}" width="100%" height="100%" font-family="Liberation Sans, Arial, sans-serif">
@@ -203,9 +209,9 @@ function header(sketch: Sketch): string {
   else if (sketch.layout === "walkin") title += ` Walk-in   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.height}`
   else title += ` Раздвижная в линию   ·   ${slidingOverall(sketch) ?? 0}×${sketch.height}`
   const sub = `Фронтальная косоугольная (кабинетная) проекция   ·   сокращение глубины 1:2   ·   размеры по стеклу, мм   ·   принято: стекло ${sketch.glass.thickness} мм`
-  return `${text(sheet.widthMm / 2, 13.2, title, style.titlePt, style.frameColor, `font-weight="700"`)}
-  ${text(sheet.widthMm / 2, 18.4, sub, style.subtitlePt, style.muted)}
-  <line x1="12" y1="21.6" x2="${sheet.widthMm - 12}" y2="21.6" stroke="${style.frameColor}" stroke-width="${style.ruleStroke}"/>`
+  return `${text(sheet.widthMm / 2, 13.2, title, style.titlePt, style.frameColor, `font-weight="700" data-role="header"`)}
+  ${text(sheet.widthMm / 2, 18.4, sub, style.subtitlePt, style.muted, `data-role="header"`)}
+  <line data-part="header-rule" x1="12" y1="21.6" x2="${sheet.widthMm - 12}" y2="21.6" stroke="${style.frameColor}" stroke-width="${style.ruleStroke}"/>`
 }
 
 function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean): string {
@@ -265,7 +271,7 @@ function channel(a: P2, b: P2, part: string): string {
   <line x1="${n(b.x)}" y1="${n(y)}" x2="${n(b.x)}" y2="${n(y + 2.4)}" stroke="${style.bar}" stroke-width="0.7"/>`
 }
 
-function dimension(aSvg: P2, bSvg: P2, label: string, offset: number): string {
+function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = []): string {
   const up = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const down = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const a = up(aSvg)
@@ -277,24 +283,60 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number): string {
   const uy = dy / len
   const nx = -uy
   const ny = ux
+  let useOffset = offset
+  if (avoid.length) {
+    const distTo = (off: number) => {
+      const mx = (a.x + b.x) / 2 + nx * off
+      const my = (a.y + b.y) / 2 + ny * off
+      const paper = down({ x: mx, y: my })
+      return Math.min(...avoid.map((p) => Math.hypot(paper.x - p.x, paper.y - p.y)))
+    }
+    useOffset = distTo(-Math.abs(offset)) > distTo(Math.abs(offset)) ? -Math.abs(offset) : Math.abs(offset)
+  }
   const shift = (p: P2, k: number): P2 => down({ x: p.x + nx * k, y: p.y + ny * k })
-  const a2 = shift(a, offset)
-  const b2 = shift(b, offset)
-  const sign = offset >= 0 ? 1 : -1
+  const a2 = shift(a, useOffset)
+  const b2 = shift(b, useOffset)
+  const sign = useOffset >= 0 ? 1 : -1
   const a1 = shift(a, sign * 0.7)
   const b1 = shift(b, sign * 0.7)
-  const a3 = shift(a, offset + sign * 1.4)
-  const b3 = shift(b, offset + sign * 1.4)
-  const mid = shift({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, offset)
-  const dir = { x: b2.x - a2.x, y: b2.y - a2.y }
+  const a3 = shift(a, useOffset + sign * 1.4)
+  const b3 = shift(b, useOffset + sign * 1.4)
+  const sizePt = label.length > 3 ? 8.4 : 9
+  const fontMm = sizePt * 0.3528
+  const textW = Math.max(label.length, 1) * fontMm * 0.62
+  const textH = fontMm * 1.35
+  const halfGap = Math.hypot(textW, textH) / 2 + 1.6
+  const span = Math.hypot(b2.x - a2.x, b2.y - a2.y) || 1
+  const dirx = (b2.x - a2.x) / span
+  const diry = (b2.y - a2.y) / span
+  const t = Math.min(0.86, Math.max(0.14, along))
+  const mid = { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t }
+  const gap1 = { x: mid.x - dirx * halfGap, y: mid.y - diry * halfGap }
+  const gap2 = { x: mid.x + dirx * halfGap, y: mid.y + diry * halfGap }
+  const dimLine = (p: P2, q: P2) =>
+    `<line data-part="dim-line" data-dim-value="${label}" x1="${n(p.x)}" y1="${n(p.y)}" x2="${n(q.x)}" y2="${n(q.y)}" stroke="${style.dim}" stroke-width="0.18"/>`
   return `<g data-part="dim" data-value="${label}">
-    <line x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
-    <line x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
-    <line x1="${n(a2.x)}" y1="${n(a2.y)}" x2="${n(b2.x)}" y2="${n(b2.y)}" stroke="${style.dim}" stroke-width="0.18"/>
-    ${arrowHead(a2, { x: -dir.x, y: -dir.y }, style.dim)}
-    ${arrowHead(b2, dir, style.dim)}
-    ${text(mid.x, mid.y, label, label.length > 3 ? 8.4 : 9, style.dim)}
+    <line data-part="dim-ext" data-dim-value="${label}" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
+    <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
+    ${dimLine(a2, gap1)}
+    ${dimLine(gap2, b2)}
+    ${arrowHead(a2, { x: -dirx, y: -diry }, style.dim)}
+    ${arrowHead(b2, { x: dirx, y: diry }, style.dim)}
+    <rect data-part="dim-back" x="${n(mid.x - textW / 2 - 0.4)}" y="${n(mid.y - fontMm * 0.72)}" width="${n(textW + 0.8)}" height="${n(fontMm * 1.44)}" fill="#ffffff"/>
+    ${text(mid.x, mid.y, label, sizePt, style.dim)}
   </g>`
+}
+
+function trackLabel(a: P2, b: P2, rollers: P2[]): P2 {
+  const left = a.x <= b.x ? a : b
+  const right = a.x <= b.x ? b : a
+  const y = Math.min(a.y, b.y) - 5.2
+  const width = 4 * 8 * 0.3528 * 0.56
+  for (let x = left.x + 10; x < right.x - 8; x += 6) {
+    const clear = rollers.every((roller) => Math.hypot(roller.x - x, roller.y - y) > 7)
+    if (clear && y > 24) return { x, y }
+  }
+  return { x: left.x - width / 2 - 1, y: Math.min(a.y, b.y) }
 }
 
 function arrowHead(tip: P2, dir: P2, color: string): string {
@@ -321,7 +363,7 @@ function text(x: number, y: number, value: string, sizePt: number, color: string
   return `<text x="${n(x)}" y="${n(y)}" font-size="${n(mm)}" fill="${color}" text-anchor="middle" dominant-baseline="middle" data-text="1" data-box-w="${n(width)}" data-box-h="${n(height)}" ${extra}>${esc(value)}</text>`
 }
 
-export type TextBox = { text: string; x: number; y: number; w: number; h: number }
+export type TextBox = { text: string; x: number; y: number; w: number; h: number; header: boolean }
 
 /** Прямоугольники подписей: x/y — левый верх, ось Y вниз. */
 export function textBoxes(svg: string): TextBox[] {
@@ -334,9 +376,151 @@ export function textBoxes(svg: string): TextBox[] {
     const y = Number(/y="([^"]+)"/.exec(attrs)?.[1])
     const w = Number(/data-box-w="([^"]+)"/.exec(attrs)?.[1])
     const h = Number(/data-box-h="([^"]+)"/.exec(attrs)?.[1])
-    boxes.push({ text: label, x: x - w / 2, y: y - h / 2, w, h })
+    boxes.push({ text: label, x: x - w / 2, y: y - h / 2, w, h, header: attrs.includes('data-role="header"') })
   }
   return boxes
+}
+
+type Box = { x: number; y: number; w: number; h: number }
+
+function textSize(value: string, sizePt: number): { w: number; h: number } {
+  const mm = sizePt * 0.3528
+  return { w: Math.max(value.length, 1) * mm * 0.56, h: mm * 1.2 }
+}
+
+function boxesOverlap(a: Box, b: Box, gap = 0.4): boolean {
+  return a.x + a.w + gap > b.x && b.x + b.w + gap > a.x && a.y + a.h + gap > b.y && b.y + b.h + gap > a.y
+}
+
+function nudgeLabel(anchor: P2, value: string, sizePt: number, markup: string[], prefer?: P2): P2 {
+  const { w, h } = textSize(value, sizePt)
+  const shifts = [8, 12, 16, 22, 28, 36]
+  const tries: P2[] = []
+  if (prefer) tries.push(prefer)
+  for (const d of shifts) {
+    tries.push({ x: anchor.x, y: anchor.y + d }, { x: anchor.x, y: anchor.y - d })
+    tries.push({ x: anchor.x - d, y: anchor.y + d }, { x: anchor.x + d, y: anchor.y + d })
+    tries.push({ x: anchor.x - d * 1.4, y: anchor.y + d * 0.4 }, { x: anchor.x + d * 1.4, y: anchor.y + d * 0.4 })
+  }
+  for (const spot of tries) {
+    const box = { x: spot.x - w / 2, y: spot.y - h / 2, w, h }
+    if (!markupHits(markup, box)) return spot
+  }
+  return prefer ?? { x: anchor.x, y: anchor.y + 20 }
+}
+
+function markupHits(markup: string[], box: Box): boolean {
+  return graphicHits(markup.join("\n"), box).length > 0
+}
+
+function attrNum(attrs: string, name: string): number {
+  return Number(new RegExp(`${name}="([^"]+)"`).exec(attrs)?.[1])
+}
+
+function segmentHitsBox(x1: number, y1: number, x2: number, y2: number, box: Box): boolean {
+  const inside = (px: number, py: number) => px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h
+  if (inside(x1, y1) || inside(x2, y2)) return true
+  const edges: [number, number, number, number][] = [
+    [box.x, box.y, box.x + box.w, box.y],
+    [box.x + box.w, box.y, box.x + box.w, box.y + box.h],
+    [box.x + box.w, box.y + box.h, box.x, box.y + box.h],
+    [box.x, box.y + box.h, box.x, box.y],
+  ]
+  return edges.some(([ax, ay, bx, by]) => segmentsCross(x1, y1, x2, y2, ax, ay, bx, by))
+}
+
+function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
+  const cross = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => (qy - py) * (rx - qx) - (qx - px) * (ry - qy)
+  const d1 = cross(cx, cy, dx, dy, ax, ay)
+  const d2 = cross(cx, cy, dx, dy, bx, by)
+  const d3 = cross(ax, ay, bx, by, cx, cy)
+  const d4 = cross(ax, ay, bx, by, dx, dy)
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+}
+
+function circleHitsBox(cx: number, cy: number, r: number, box: Box): boolean {
+  const qx = Math.max(box.x, Math.min(cx, box.x + box.w))
+  const qy = Math.max(box.y, Math.min(cy, box.y + box.h))
+  return (cx - qx) ** 2 + (cy - qy) ** 2 <= r * r
+}
+
+function pointList(raw: string): P2[] {
+  return raw
+    .trim()
+    .split(/\s+/)
+    .map((pair) => {
+      const [x, y] = pair.split(",").map(Number)
+      return { x, y }
+    })
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+}
+
+/** Чем подпись пересеклась: петля, коннектор, ролик, ручка или линия. */
+function graphicHits(svg: string, box: Box): string[] {
+  const hits: string[] = []
+  const pad = 0.45
+  const area = { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 }
+  for (const match of svg.matchAll(/<rect\b([^>]*)\/>/g)) {
+    const attrs = match[1]
+    const part = /data-part="([^"]+)"/.exec(attrs)?.[1]
+    if (part !== "hinge" && part !== "fitting" && part !== "corner-joint") continue
+    const rect = { x: attrNum(attrs, "x"), y: attrNum(attrs, "y"), w: attrNum(attrs, "width"), h: attrNum(attrs, "height") }
+    if (boxesOverlap(area, rect, 0)) hits.push(part === "fitting" || part === "corner-joint" ? "коннектор" : "петля")
+  }
+  for (const match of svg.matchAll(/<circle\b([^>]*)\/>/g)) {
+    const attrs = match[1]
+    const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
+    if (part !== "roller" && part !== "handle") continue
+    if (circleHitsBox(attrNum(attrs, "cx"), attrNum(attrs, "cy"), attrNum(attrs, "r"), area)) {
+      hits.push(part === "roller" ? "ролик" : "ручка")
+    }
+  }
+  for (const match of svg.matchAll(/<line\b([^>]*)\/>/g)) {
+    const attrs = match[1]
+    const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? "line"
+    if (part === "header-rule") continue
+    if (segmentHitsBox(attrNum(attrs, "x1"), attrNum(attrs, "y1"), attrNum(attrs, "x2"), attrNum(attrs, "y2"), area)) {
+      hits.push(part === "dim-line" || part === "dim-ext" ? "размерная линия" : "линия")
+    }
+  }
+  for (const match of svg.matchAll(/<(?:polyline|polygon)\b([^>]*)\/>/g)) {
+    const attrs = match[1]
+    const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
+    if (part === "wall") continue
+    const points = pointList(/points="([^"]+)"/.exec(attrs)?.[1] ?? "")
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]
+      const b = points[i]
+      if (segmentHitsBox(a.x, a.y, b.x, b.y, area)) {
+        hits.push("линия")
+        break
+      }
+    }
+  }
+  return hits
+}
+
+export function graphicClashes(svg: string): string[] {
+  const clashes: string[] = []
+  for (const box of textBoxes(svg)) {
+    if (box.header) continue
+    const found = [...new Set(graphicHits(svg, box))]
+    for (const what of found) clashes.push(`${box.text} × ${what}`)
+  }
+  return clashes
+}
+
+function quadraticPoints(a: P2, c: P2, b: P2): P2[] {
+  const pts: P2[] = []
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8
+    const u = 1 - t
+    pts.push({
+      x: u * u * a.x + 2 * u * t * c.x + t * t * b.x,
+      y: u * u * a.y + 2 * u * t * c.y + t * t * b.y,
+    })
+  }
+  return pts
 }
 
 export function overlappingTexts(svg: string): [string, string][] {

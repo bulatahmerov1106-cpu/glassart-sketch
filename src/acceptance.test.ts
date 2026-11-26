@@ -16,7 +16,7 @@ import { resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
-import { overlappingTexts, renderSheet } from "./draw/svg"
+import { graphicClashes, overlappingTexts, renderSheet } from "./draw/svg"
 
 test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", () => {
   const svg = renderSheet(exampleL970)
@@ -171,11 +171,13 @@ test("AC-14 генерация примеров быстрее 3 с", () => {
   assert.ok(Date.now() - started < 3000)
 })
 
-test("подписи не пересекаются и на листах нет метки 449", () => {
+test("подписи не пересекаются с текстом, петлями, коннекторами, роликами, ручками и линиями", () => {
   for (const example of examples) {
     const svg = renderSheet(example.sketch)
     const hits = overlappingTexts(svg)
     assert.deepEqual(hits, [], `${example.id}: ${hits.map((pair) => pair.join(" × ")).join("; ")}`)
+    const graphics = graphicClashes(svg)
+    assert.deepEqual(graphics, [], `${example.id}: ${graphics.join("; ")}`)
     assert.equal(texts(svg).includes("449"), false, example.id)
   }
   const center = resolve(exampleSlideCenter)

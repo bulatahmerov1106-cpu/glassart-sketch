@@ -43,7 +43,7 @@ export type Model = {
   uProfile: Seg | null
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
-  dims: { a: V3; b: V3; text: string; offset: number }[]
+  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean }[]
   extraLabels: { at: V3; text: string; dy?: number }[]
   mark449: V3 | null
 }
@@ -196,7 +196,14 @@ function resolveL(sketch: Sketch): Model {
     offset: side === "left" ? -13.5 : 13.5,
   })
   if (ret) {
-    dims.push({ a: z0(cornerX, 0, 0), b: z0(cornerX, depth, 0), text: String(depth), offset: 15 })
+    dims.push({
+      a: z0(cornerX, 0, 0),
+      b: z0(cornerX, depth, 0),
+      text: String(depth),
+      offset: 16,
+      along: 0.78,
+      avoidHinges: true,
+    })
   }
   if (handle && handle.type !== "knob") {
     dims.push({ a: handle.a, b: handle.b, text: String(handle.length), offset: 11 })
@@ -521,7 +528,6 @@ function resolveSlide(sketch: Sketch): Model {
     handle: slideHandles ?? handle,
     grips,
     extraLabels: [
-      { at: z0(Math.min(70, span * 0.08), 0, h + 36), text: "трек", dy: -10 },
       ...(uOn ? [{ at: z0(span * 0.84, 0, -22), text: "П-профиль", dy: -9 }] : []),
     ],
     mark449: null,
