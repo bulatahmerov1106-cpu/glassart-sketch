@@ -151,7 +151,7 @@ export function renderSheet(sketch: Sketch): string {
   }
   for (const dim of model.dims) {
     const avoid = [...(dim.avoidHinges ? model.hinges.map(svgP) : []), ...(dim.avoid ?? []).map(svgP)]
-    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts))
+    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts, dim.clearRadius, dim.knobAt ? svgP(dim.knobAt) : undefined))
   }
   for (const fit of model.fittings) {
     if (!fit.label) continue
@@ -350,7 +350,7 @@ function trackBands(model: Model): { far: { a: V3; b: V3 }; near: { a: V3; b: V3
   return bands
 }
 
-function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = [], occupied: string[] = []): string {
+function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = [], occupied: string[] = [], clearRadius = 0, knobAt?: P2): string {
   const up = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const down = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
   const a = up(aSvg)
@@ -377,9 +377,10 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   const b2 = shift(b, useOffset)
   const sign = useOffset >= 0 ? 1 : -1
   const a1 = shift(a, sign * 0.7)
-  const b1 = shift(b, sign * 0.7)
+  const b1 = shift(b, sign * (clearRadius > 0 ? clearRadius + 0.8 : 0.7))
   const a3 = shift(a, useOffset + sign * 1.4)
   const b3 = shift(b, useOffset + sign * 1.4)
+  const witness = clearRadius > 0 ? ` stroke-dasharray="1.15 0.75"` : ""
   const sizePt = label.length > 3 ? 8.4 : 9
   const fontMm = sizePt * 0.3528
   const textW = Math.max(label.length, 1) * fontMm * 0.62
@@ -390,7 +391,7 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   const diry = (b2.y - a2.y) / span
   const t = Math.min(0.86, Math.max(0.14, along))
   const mid = { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t }
-  if (span < textW + 2.4) {
+  if (span < textW + 8) {
     const snx = nx
     const sny = -ny
     const kept = retreatFromWalls(a2.x, a2.y, b2.x, b2.y, occupied.join("\n"))
@@ -421,13 +422,15 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
     ${text(side.x, side.y, label, sizePt, style.dim)}
   </g>`
   }
+  const leader = knobAt ? knobLeader(knobAt, b2, label) : ""
   const gap1 = { x: mid.x - dirx * halfGap, y: mid.y - diry * halfGap }
   const gap2 = { x: mid.x + dirx * halfGap, y: mid.y + diry * halfGap }
   const dimLine = (p: P2, q: P2) =>
     `<line data-part="dim-line" data-dim-value="${label}" x1="${n(p.x)}" y1="${n(p.y)}" x2="${n(q.x)}" y2="${n(q.y)}" stroke="${style.dim}" stroke-width="0.18"/>`
   return `<g data-part="dim" data-value="${label}">
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
-    <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
+    <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"${witness}/>
+    ${leader}
     ${dimLine(a2, gap1)}
     ${dimLine(gap2, b2)}
     ${arrowHead(a2, { x: -dirx, y: -diry }, style.dim)}
@@ -457,6 +460,14 @@ function clearCallout(mid: P2, dirx: number, diry: number, snx: number, sny: num
     }
   }
   return best
+}
+
+function knobLeader(knob: P2, tip: P2, label: string): string {
+  const dx = tip.x - knob.x
+  const dy = tip.y - knob.y
+  const len = Math.hypot(dx, dy) || 1
+  const rim = { x: knob.x + (dx / len) * 5.2, y: knob.y + (dy / len) * 5.2 }
+  return `<line data-part="dim-ext" data-dim-value="${label}" x1="${n(rim.x)}" y1="${n(rim.y)}" x2="${n(tip.x)}" y2="${n(tip.y)}" stroke="${style.dim}" stroke-width="0.16" stroke-dasharray="1.15 0.75"/>`
 }
 
 function retreatFromWalls(x1: number, y1: number, x2: number, y2: number, markup: string): { x1: number; y1: number; x2: number; y2: number } {
@@ -754,6 +765,64 @@ function polygonsOf(svg: string, part: string): P2[][] {
 }
 
 /** Размерные линии не пересекают друг друга и не заходят на стену. Стрелки тоже не на стене. */
+/** Размерные линии и стрелки не пересекают фурнитуру. Кружки ручек не наезжают друг на друга. */
+export function hardwareConflicts(svg: string): string[] {
+  const hits: string[] = []
+  const knobs = [...svg.matchAll(/<circle\b([^>]*)\/>/g)]
+    .filter((match) => /data-part="handle"/.test(match[1]))
+    .map((match) => ({ x: attrNum(match[1], "cx"), y: attrNum(match[1], "cy"), r: attrNum(match[1], "r") }))
+  const bars = [...svg.matchAll(/<line\b([^>]*)\/>/g)]
+    .filter((match) => /data-part="handle"/.test(match[1]))
+    .map((match) => ({
+      x1: attrNum(match[1], "x1"),
+      y1: attrNum(match[1], "y1"),
+      x2: attrNum(match[1], "x2"),
+      y2: attrNum(match[1], "y2"),
+    }))
+  const dims = [...svg.matchAll(/<line\b([^>]*)\/>/g)]
+    .filter((match) => /data-part="dim-line"/.test(match[1]) || /data-part="dim-ext"/.test(match[1]))
+    .map((match) => ({
+      value: /data-dim-value="([^"]+)"/.exec(match[1])?.[1] ?? "размер",
+      x1: attrNum(match[1], "x1"),
+      y1: attrNum(match[1], "y1"),
+      x2: attrNum(match[1], "x2"),
+      y2: attrNum(match[1], "y2"),
+    }))
+  for (const line of dims) {
+    for (const knob of knobs) {
+      if (segmentHitsCircle(line.x1, line.y1, line.x2, line.y2, knob.x, knob.y, knob.r - 0.2)) hits.push(`${line.value} × ручка`)
+    }
+    for (const bar of bars) {
+      if (segmentsCross(line.x1, line.y1, line.x2, line.y2, bar.x1, bar.y1, bar.x2, bar.y2)) hits.push(`${line.value} × ручка`)
+    }
+  }
+  for (const arrow of polygonsOf(svg, "arrow")) {
+    for (const knob of knobs) {
+      const inside = arrow.some((point) => Math.hypot(point.x - knob.x, point.y - knob.y) < knob.r - 0.15)
+      const crosses = arrow.some((point, index) => {
+        const next = arrow[(index + 1) % arrow.length]
+        return segmentHitsCircle(point.x, point.y, next.x, next.y, knob.x, knob.y, knob.r - 0.15)
+      })
+      if (inside || crosses) hits.push("стрелка × ручка")
+    }
+  }
+  for (let i = 0; i < knobs.length; i++) {
+    for (let j = i + 1; j < knobs.length; j++) {
+      const gap = Math.hypot(knobs[i].x - knobs[j].x, knobs[i].y - knobs[j].y)
+      if (gap < knobs[i].r + knobs[j].r + 0.6) hits.push("ручка × ручка")
+    }
+  }
+  return [...new Set(hits)]
+}
+
+function segmentHitsCircle(x1: number, y1: number, x2: number, y2: number, cx: number, cy: number, r: number): boolean {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const len2 = dx * dx + dy * dy || 1
+  const t = Math.max(0, Math.min(1, ((cx - x1) * dx + (cy - y1) * dy) / len2))
+  return Math.hypot(x1 + dx * t - cx, y1 + dy * t - cy) < r
+}
+
 export function dimensionConflicts(svg: string): string[] {
   const lines = [...svg.matchAll(/<line\b([^>]*)\/>/g)]
     .filter((match) => /data-part="dim-line"/.test(match[1]))

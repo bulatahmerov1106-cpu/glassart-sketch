@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { projection, sheet, slide, slideHandle } from "./config"
+import { cornerHandle, projection, sheet, slide, slideHandle } from "./config"
 import {
   exampleCorner900,
   exampleL970,
@@ -16,7 +16,7 @@ import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./d
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
-import { dimensionConflicts, graphicClashes, overlappingTexts, renderSheet, textBoxes } from "./draw/svg"
+import { dimensionConflicts, graphicClashes, hardwareConflicts, overlappingTexts, renderSheet, textBoxes } from "./draw/svg"
 
 test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", () => {
   const svg = renderSheet(exampleL970)
@@ -381,8 +381,8 @@ test("ручка раздвижной у ведущего края, не по ц
   if (corner.handle?.type === "knob") {
     const frontKnob = corner.handle.at.find((point) => Math.abs(point.y - front.a.y) < 1)
     const sideKnob = corner.handle.at.find((point) => Math.abs(point.x - side.a.x) < 1)
-    assert.ok(frontKnob && Math.abs(frontKnob.x - (front.a.x + slideHandle.edgeOffsetMm)) < 1)
-    assert.ok(sideKnob && Math.abs(sideKnob.y - (side.a.y + slideHandle.edgeOffsetMm)) < 1)
+    assert.ok(frontKnob && Math.abs(frontKnob.x - (front.a.x + cornerHandle.edgeOffsetMm)) < 1)
+    assert.ok(sideKnob && Math.abs(sideKnob.y - (side.a.y + cornerHandle.edgeOffsetMm)) < 1)
     assert.equal(frontKnob?.z, slideHandle.heightMm)
     assert.equal(sideKnob?.z, slideHandle.heightMm)
   }
@@ -512,6 +512,18 @@ test("выноски ручки и полотенцесушителя, без п
   assert.equal(dimensionConflicts(svg).length, 0, dimensionConflicts(svg).join("; "))
   assert.equal(validate(sketch).length, 0)
   assert.equal(graphicClashes(svg).length, 0)
+})
+
+test("размерные линии и стрелки не пересекают фурнитуру, кнопки не наезжают", () => {
+  const hits = hardwareConflicts(renderSheet(exampleCorner900))
+  assert.deepEqual(hits, [], hits.join("; "))
+  const model = resolve(exampleCorner900)
+  assert.equal(model.handle?.type, "knob")
+  if (model.handle?.type === "knob") {
+    const [a, b] = model.handle.at
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 1)
+    assert.equal(a.z, b.z)
+  }
 })
 
 test("размерные линии не пересекаются и не заходят на стену", () => {

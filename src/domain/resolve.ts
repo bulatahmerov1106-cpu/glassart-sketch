@@ -1,4 +1,4 @@
-import { cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, slideHandle, style } from "@/config"
+import { cornerHandle, cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, slideHandle, style } from "@/config"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
 import type { HandleSpec, Panel, Sketch, Side } from "@/domain/types"
 
@@ -51,7 +51,7 @@ export type Model = {
   returnUProfile: Seg | null
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
-  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[] }[]
+  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3 }[]
   extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string }[]
   towel: Seg | null
   mark449: V3 | null
@@ -544,7 +544,7 @@ function resolveCorner(sketch: Sketch): Model {
     b: z0(frontGlass.door, doorForward, 0),
     width: frontGlass.door,
     label: `ширина двери ${trimNum(frontGlass.door)}`,
-    labelAt: z0(frontGlass.door * 0.72, doorForward, h * 0.5),
+    labelAt: z0(frontGlass.door * 0.86, doorForward, h * 0.62),
   })
   panes.push({
     id: "return-fixed",
@@ -564,7 +564,7 @@ function resolveCorner(sketch: Sketch): Model {
     b: z0(doorForward, sideGlass.door, 0),
     width: sideGlass.door,
     label: `ширина двери ${trimNum(sideGlass.door)}`,
-    labelAt: z0(doorForward, sideGlass.door * 0.55, h * 0.2),
+    labelAt: z0(doorForward, sideGlass.door * 0.78, h * 0.18),
   })
 
   const rail = railFrame(h)
@@ -674,7 +674,11 @@ function applyHandleList(
       }
     }
     const verticalBar = spec.type === "vertical" || (spec.type === "towel" && spec.orientation === "vertical")
-    pushHardwareDims(dims, placed.center, placed.lead, placed.axis, verticalBar ? { verticalLength: spec.length ?? handleLimits.defaultLength } : undefined)
+    pushHardwareDims(dims, placed.center, placed.lead, placed.axis, {
+      verticalLength: verticalBar ? (spec.length ?? handleLimits.defaultLength) : undefined,
+      knob: spec.type === "knob",
+      cornerCallout: sketch.layout === "corner_slide" && spec.type === "knob" ? (pane.role === "return" ? "above" : "below") : undefined,
+    })
     const modelName = spec.model?.trim()
     if (spec.type === "towel") {
       const orient = spec.orientation === "vertical" ? "vertical" : "horizontal"
@@ -721,7 +725,7 @@ function placeSpec(sketch: Sketch, spec: HandleSpec, pane: Pane, panes: Pane[]):
     : { axis, ...outerEdge(pane, panes), value: outerEdge(pane, panes).lead }
   const edge = swing && spec.type === "horizontal"
     ? swingBarOffset(spec, false)
-    : (typeof spec.edge_offset === "number" ? spec.edge_offset : (pane.kind === "sliding" ? slideHandle.edgeOffsetMm : handleLimits.edgeOffset))
+    : (typeof spec.edge_offset === "number" ? spec.edge_offset : (pane.kind === "sliding" ? defaultSlideEdge(sketch) : handleLimits.edgeOffset))
   const center = axis === "x"
     ? z0(ref.value + ref.into * edge, pane.a.y, zc)
     : z0(pane.a.x, ref.value + ref.into * edge, zc)
@@ -751,7 +755,7 @@ function slideDoorHardware(
   doors: Pane[],
   fixedFor: (door: Pane) => Pane | undefined,
 ): { handle: Model["handle"]; grips: Seg[] } {
-  const edge = sketch.handle?.edge_offset ?? slideHandle.edgeOffsetMm
+  const edge = sketch.handle?.edge_offset ?? defaultSlideEdge(sketch)
   const rawZ = sketch.handle?.center_height
   const z = typeof rawZ === "number" ? rawZ : slideHandle.heightMm
   const type = sketch.handle?.type ?? "knob"
@@ -766,6 +770,10 @@ function slideDoorHardware(
     handle: { type, length, a: grip.a, b: grip.b, gripA: grip.a, gripB: grip.b },
     grips,
   }
+}
+
+function defaultSlideEdge(sketch: Sketch): number {
+  return sketch.layout === "corner_slide" ? cornerHandle.edgeOffsetMm : slideHandle.edgeOffsetMm
 }
 
 function slideAnchor(door: Pane, fixed: Pane | undefined, edge: number, z: number): V3 {
@@ -800,7 +808,12 @@ function annotateHardware(
     const lead = leadOf(door, fixedFor(door))
     const vertical = Math.abs(piece.a.z - piece.b.z) > Math.abs((lead.axis === "x" ? piece.a.x : piece.a.y) - (lead.axis === "x" ? piece.b.x : piece.b.y)) + 1
     const reach = Math.abs(piece.a.z - piece.b.z)
-    pushHardwareDims(dims, center, lead.value, lead.axis, vertical ? { verticalLength: reach } : undefined)
+    const knob = Math.hypot(piece.a.x - piece.b.x, piece.a.y - piece.b.y, piece.a.z - piece.b.z) < 0.5
+    pushHardwareDims(dims, center, lead.value, lead.axis, {
+      verticalLength: vertical ? reach : undefined,
+      knob,
+      cornerCallout: sketch.layout === "corner_slide" && knob ? (door.role === "return" ? "above" : "below") : undefined,
+    })
     if (name) labels.push({ at: captionAt(center, door, lead), text: name })
   })
 }
@@ -864,23 +877,48 @@ function heightClear(center: V3, lead: number, axis: "x" | "y"): V3 {
   return axis === "x" ? z0(mark, center.y, center.z * 0.5) : z0(center.x, mark, center.z * 0.5)
 }
 
-function pushHardwareDims(dims: Model["dims"], center: V3, lead: number, axis: "x" | "y", bar?: { verticalLength: number }) {
+function pushHardwareDims(
+  dims: Model["dims"],
+  center: V3,
+  lead: number,
+  axis: "x" | "y",
+  bar?: { verticalLength?: number; knob?: boolean; cornerCallout?: "below" | "above" },
+) {
   const along = Math.abs((axis === "x" ? center.x : center.y) - lead)
   const height = Math.round(center.z)
   const short = along < 140
-  dims.push({
-    a: z0(center.x, center.y, 0),
-    b: z0(center.x, center.y, center.z),
-    text: String(height),
-    offset: axis === "y" ? 22 : (short ? 18 : 8),
-    along: axis === "x" ? 0.24 : 0.4,
-    avoid: [heightClear(center, lead, axis)],
-  })
+  if (bar?.knob && bar.cornerCallout) {
+    const into = (axis === "x" ? center.x : center.y) - lead >= 0 ? 1 : -1
+    const shift = axis === "x" ? 90 : 170
+    const at = (axis === "x" ? center.x : center.y) + into * shift
+    dims.push({
+      a: axis === "x" ? z0(at, center.y, 0) : z0(center.x, at, 0),
+      b: axis === "x" ? z0(at, center.y, center.z) : z0(center.x, at, center.z),
+      text: String(height),
+      offset: 0,
+      along: axis === "y" ? 0.62 : 0.28,
+      knobAt: center,
+    })
+  } else {
+    dims.push({
+      a: z0(center.x, center.y, 0),
+      b: z0(center.x, center.y, center.z),
+      text: String(height),
+      offset: axis === "y" ? 22 : (short ? 18 : 8),
+      along: axis === "x" ? 0.24 : 0.4,
+      avoid: [heightClear(center, lead, axis)],
+      clearRadius: bar?.knob ? 4.2 : undefined,
+    })
+  }
   if (along < 1) return
   let z = center.z
-  if (bar) {
+  if (bar?.verticalLength) {
     const below = center.z - bar.verticalLength / 2 - 70
     z = below >= 90 ? below : center.z + bar.verticalLength / 2 + 70
+  } else if (bar?.cornerCallout === "below") {
+    z = Math.max(center.z - 170, 140)
+  } else if (bar?.cornerCallout === "above") {
+    z = center.z + 170
   }
   dims.push(axis === "x"
     ? { a: z0(lead, center.y, z), b: z0(center.x, center.y, z), text: String(Math.round(along)), offset: short ? 4 : 9 }

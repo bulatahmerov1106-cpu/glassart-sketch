@@ -1,4 +1,4 @@
-import { handleLimits, slideHandle } from "@/config"
+import { cornerHandle, handleLimits, slideHandle } from "@/config"
 import { cornerSideGlass, slidingGlassWidth } from "@/domain/resolve"
 import type { HandleSpec, Sketch } from "@/domain/types"
 
@@ -46,7 +46,7 @@ export function handlesOf(sketch: Sketch): HandleSpec[] {
     type: legacy?.type && legacy.type !== "towel" ? legacy.type : (sliding ? "knob" : "horizontal"),
     length: legacy?.length ?? handleLimits.defaultLength,
     model: legacy?.model,
-    edge_offset: legacy?.edge_offset,
+    edge_offset: legacy?.edge_offset ?? (sketch.layout === "corner_slide" ? cornerHandle.edgeOffsetMm : undefined),
     edge_manual: legacy?.edge_manual,
     center_height: legacy?.center_height ?? (sliding ? slideHandle.heightMm : handleLimits.centerHeight),
   }

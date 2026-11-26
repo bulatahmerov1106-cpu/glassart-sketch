@@ -121,7 +121,7 @@ export const exampleCorner900: Sketch = {
   front: { panels: [{ kind: "fixed", width: 900 }], wall_left: false, wall_right: true },
   return: { panels: [{ kind: "fixed", width: 900 }], wall_far: true },
   corner: { bottom_u_profile: true },
-  handle: { type: "knob", edge_offset: 60, center_height: 1000 },
+  handle: { type: "knob", center_height: 1000 },
   bar: { mode: "none" },
   sheet: { format: "A4", orientation: "portrait", scale: "auto" },
 }

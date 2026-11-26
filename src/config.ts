@@ -47,6 +47,12 @@ export const slideHandle = {
   heightMm: 1000,
 } as const
 
+/** Угловая: кнопки двух дверей иначе сливаются в проекции. Отступ больше, чем у прямой раздвижной. */
+export const cornerHandle = {
+  /** 100 мм на листе ещё соприкасает кружки. 120 мм даёт зазор между ними. */
+  edgeOffsetMm: 120,
+} as const
+
 export const handleLimits = {
   min: 200,
   max: 800,
