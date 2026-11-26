@@ -9,13 +9,14 @@ import {
   exampleSlideSide,
   exampleSlideTwo,
   exampleWalk,
+  examples,
 } from "./domain/examples"
 import { autoHingeCount } from "./domain/hinges"
 import { resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
-import { renderSheet } from "./draw/svg"
+import { overlappingTexts, renderSheet } from "./draw/svg"
 
 test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", () => {
   const svg = renderSheet(exampleL970)
@@ -170,6 +171,22 @@ test("AC-14 генерация примеров быстрее 3 с", () => {
   assert.ok(Date.now() - started < 3000)
 })
 
+test("подписи не пересекаются и на листах нет метки 449", () => {
+  for (const example of examples) {
+    const svg = renderSheet(example.sketch)
+    const hits = overlappingTexts(svg)
+    assert.deepEqual(hits, [], `${example.id}: ${hits.map((pair) => pair.join(" × ")).join("; ")}`)
+    assert.equal(texts(svg).includes("449"), false, example.id)
+  }
+  const center = resolve(exampleSlideCenter)
+  const moving = center.panes.find((pane) => pane.kind === "sliding")
+  const fixeds = center.panes.filter((pane) => pane.kind === "fixed")
+  assert.ok(moving)
+  assert.ok(moving.a.x < fixeds[0].b.x)
+  assert.ok(moving.b.x > fixeds[1].a.x)
+  assert.ok(moving.a.y < fixeds[0].a.y)
+})
+
 test("AC-15 только 2D, без теней", () => {
   const svg = renderSheet(exampleL970)
   assert.doesNotMatch(svg, /feDropShadow|filter=|box-shadow/)
@@ -218,7 +235,7 @@ test("AC-18 раздвижная, 1 створка по центру", () => {
   assert.ok(words.some((word) => word.includes("880")))
   assert.ok(words.some((word) => word.includes("1800")))
   assert.equal(words.includes("40"), false)
-  assert.ok(words.includes("449"))
+  assert.equal(words.includes("449"), false)
   assert.ok(words.includes("трек"))
   assert.ok(words.includes("П-профиль"))
 })

@@ -16,8 +16,8 @@ export function renderSheet(sketch: Sketch): string {
   const maxX = Math.max(...projected.map((p) => p.x))
   const minY = Math.min(...projected.map((p) => p.y))
   const maxY = Math.max(...projected.map((p) => p.y))
-  const scale = chooseScale(sketch, maxX - minX, maxY - minY)
-  const area = { x0: 11, y0: 16, x1: sheet.widthMm - 11, y1: 266 }
+  const area = { x0: 32, y0: 36, x1: sheet.widthMm - 32, y1: 248 }
+  const scale = chooseScale(sketch, maxX - minX, maxY - minY, area.x1 - area.x0, area.y1 - area.y0)
   const ox = (area.x0 + area.x1) / 2 - (scale * (minX + maxX)) / 2
   const oy = (area.y0 + area.y1) / 2 - (scale * (minY + maxY)) / 2
   const P = (v: V3): P2 => {
@@ -37,9 +37,11 @@ export function renderSheet(sketch: Sketch): string {
   if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b)))
 
   const returns = model.panes.filter((p) => p.role === "return")
-  const fronts = model.panes.filter((p) => p.role === "front")
+  const fronts = model.panes.filter((p) => p.role === "front" && p.kind !== "sliding")
+  const moving = model.panes.filter((p) => p.kind === "sliding")
   for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true))
   for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false))
+  for (const pane of moving) parts.push(paneFaces(pane, model, svgP, false))
   if (model.joint) {
     const a = svgP(model.joint.a)
     const b = svgP(model.joint.b)
@@ -124,8 +126,8 @@ export function renderSheet(sketch: Sketch): string {
       `<rect data-part="fitting" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - fit.size / 2)}" y="${n(p.y - fit.size / 2)}" width="${fit.size}" height="${fit.size}" fill="${style.barDark}" stroke="#1A1A1A" stroke-width="0.2"/>`,
     )
     if (fit.label) {
-      const dx = fit.labelAt === "side" ? -8 : 0
-      const dy = fit.labelAt === "below" ? 6.6 : fit.labelAt === "side" ? 7 : 6
+      const dx = fit.labelAt === "side" ? -14 : 0
+      const dy = fit.labelAt === "below" ? 8 : fit.labelAt === "side" ? 11 : 7
       parts.push(text(p.x + dx, p.y + dy, fit.label, 6.8, style.barDark))
     }
   }
@@ -144,7 +146,7 @@ export function renderSheet(sketch: Sketch): string {
   for (const extra of model.extraLabels) {
     const p = svgP(extra.at)
     const dy = extra.dy ?? 0
-    parts.push(text(p.x, p.y - dy, extra.text, extra.text === "449" ? 6.6 : 8, style.barDark, `data-part="label"`))
+    parts.push(text(p.x, p.y - dy, extra.text, 8, style.barDark, `data-part="label"`))
   }
   for (const dim of model.dims) {
     parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset))
@@ -161,11 +163,9 @@ export function renderSheet(sketch: Sketch): string {
 </svg>`
 }
 
-function chooseScale(sketch: Sketch, worldW: number, worldH: number): number {
+function chooseScale(sketch: Sketch, worldW: number, worldH: number, availW: number, availH: number): number {
   const given = sketch.sheet?.scale
   if (typeof given === "number" && given > 0) return 1 / given
-  const availW = sheet.widthMm - 28
-  const availH = 250
   const fit = Math.min(availW / Math.max(worldW, 1), availH / Math.max(worldH, 1))
   const denom = 1 / fit
   const picked = scaleSeries.find((item) => item >= denom - 0.05) ?? scaleSeries[scaleSeries.length - 1]
@@ -213,7 +213,8 @@ function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => 
   const t = style.thicknessVisualMm
   const face = [pane.a, pane.b, { ...pane.b, z: h }, { ...pane.a, z: h }].map(svgP)
   const fill = pane.kind === "door" || pane.kind === "sliding" ? style.glassDoor : style.glass
-  const bits = [poly(face, fill, style.edge, pane.kind === "fixed" && isReturn ? 0.3 : style.doorStroke, `data-part="glass" data-kind="${pane.kind}"`)]
+  const stroke = pane.kind === "sliding" ? 0.62 : pane.kind === "fixed" && isReturn ? 0.3 : style.doorStroke
+  const bits = [poly(face, fill, style.edge, stroke, `data-part="glass" data-kind="${pane.kind}"`)]
   if (isReturn) {
     const sign = model.depthSign
     const far = pane.b
@@ -315,7 +316,46 @@ function poly(pts: P2[], fill: string, stroke: string, sw: number, extra = ""): 
 
 function text(x: number, y: number, value: string, sizePt: number, color: string, extra = ""): string {
   const mm = sizePt * 0.3528
-  return `<text x="${n(x)}" y="${n(y)}" font-size="${n(mm)}" fill="${color}" text-anchor="middle" dominant-baseline="middle" ${extra}>${esc(value)}</text>`
+  const width = Math.max(value.length, 1) * mm * 0.56
+  const height = mm * 1.2
+  return `<text x="${n(x)}" y="${n(y)}" font-size="${n(mm)}" fill="${color}" text-anchor="middle" dominant-baseline="middle" data-text="1" data-box-w="${n(width)}" data-box-h="${n(height)}" ${extra}>${esc(value)}</text>`
+}
+
+export type TextBox = { text: string; x: number; y: number; w: number; h: number }
+
+/** Прямоугольники подписей: x/y — левый верх, ось Y вниз. */
+export function textBoxes(svg: string): TextBox[] {
+  const boxes: TextBox[] = []
+  for (const match of svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
+    const attrs = match[1]
+    const label = match[2].trim()
+    if (!label || !attrs.includes('data-text="1"')) continue
+    const x = Number(/x="([^"]+)"/.exec(attrs)?.[1])
+    const y = Number(/y="([^"]+)"/.exec(attrs)?.[1])
+    const w = Number(/data-box-w="([^"]+)"/.exec(attrs)?.[1])
+    const h = Number(/data-box-h="([^"]+)"/.exec(attrs)?.[1])
+    boxes.push({ text: label, x: x - w / 2, y: y - h / 2, w, h })
+  }
+  return boxes
+}
+
+export function overlappingTexts(svg: string): [string, string][] {
+  const boxes = textBoxes(svg)
+  const hits: [string, string][] = []
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]
+      const b = boxes[j]
+      const gap = 0.4
+      const hit =
+        a.x + a.w + gap > b.x &&
+        b.x + b.w + gap > a.x &&
+        a.y + a.h + gap > b.y &&
+        b.y + b.h + gap > a.y
+      if (hit) hits.push([a.text, b.text])
+    }
+  }
+  return hits
 }
 
 function n(v: number): string {

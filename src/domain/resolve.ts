@@ -373,15 +373,15 @@ function resolveSlide(sketch: Sketch): Model {
       labelAt: z0(x0 + width / 2, 0, h * 0.38),
     })
   }
-  const pushSliding = (x0: number, glass: number) => {
+  const pushSliding = (x0: number, glass: number, planeY = -32) => {
     panes.push({
       kind: "sliding",
       role: "front",
-      a: z0(x0, -12, 0),
-      b: z0(x0 + glass, -12, 0),
+      a: z0(x0, planeY, 0),
+      b: z0(x0 + glass, planeY, 0),
       width: glass,
       label: `раздвижная ${glass}`,
-      labelAt: z0(x0 + glass / 2, -12, h * 0.55),
+      labelAt: z0(x0 + glass / 2, planeY, h * 0.42),
     })
   }
 
@@ -418,9 +418,9 @@ function resolveSlide(sketch: Sketch): Model {
     if (fl) pushFixed(0, fl)
     const glassL = shares[0] + overlap
     const glassR = shares[1] + overlap
-    pushSliding(fl ? fl - overlap : 0, fl ? glassL : glassL)
+    pushSliding(fl ? fl - overlap : 0, glassL, -28)
     const rightOrigin = fr ? fl + opening - shares[1] : opening - glassR
-    pushSliding(rightOrigin, fr ? shares[1] + overlap : glassR)
+    pushSliding(rightOrigin, fr ? shares[1] + overlap : glassR, -46)
     if (fr) pushFixed(fl + opening, fr)
   }
 
@@ -429,7 +429,7 @@ function resolveSlide(sketch: Sketch): Model {
   const track: Seg = { a: z0(0, trackY, h + 36), b: z0(span, trackY, h + 36) }
   const rollers = panes
     .filter((p) => p.kind === "sliding")
-    .map((p) => z0((p.a.x + p.b.x) / 2, trackY, h + 36))
+    .map((p) => z0((p.a.x + p.b.x) / 2, p.a.y, h + 36))
   const uOn = sketch.slide?.bottom_u_profile !== false
   const uProfile = uOn ? { a: z0(0, 0, -22), b: z0(span, 0, -22) } : null
   const altBottom: Model["altBottom"] = []
@@ -462,8 +462,8 @@ function resolveSlide(sketch: Sketch): Model {
     if (count === 1 && position === "side") sign = fixedSide === "left" ? -1 : 1
     if (count === 1 && position === "center") sign = dir === "right" ? 1 : -1
     arrows.push({
-      a: z0(midX - sign * len / 2, -12, h * 0.62),
-      b: z0(midX + sign * len / 2, -12, h * 0.62),
+      a: z0(midX - sign * len / 2, p.a.y, h * 0.68),
+      b: z0(midX + sign * len / 2, p.a.y, h * 0.68),
     })
   }
   const knobZ = sketch.handle?.center_height === "mid" || sketch.handle?.center_height == null
@@ -473,15 +473,15 @@ function resolveSlide(sketch: Sketch): Model {
   let handle: Model["handle"] = null
   let grips: Seg[] = []
   if (handleType === "knob") {
-    handle = { type: "knob", at: sliding.map((p) => z0((p.a.x + p.b.x) / 2, -12, knobZ)) }
+    handle = { type: "knob", at: sliding.map((p) => z0((p.a.x + p.b.x) / 2, p.a.y, knobZ)) }
   } else if (sliding[0]) {
     const length = sketch.handle?.length ?? handleLimits.defaultLength
     grips = sliding.map((p) => {
       const cx = (p.a.x + p.b.x) / 2
       if (handleType === "vertical") {
-        return { a: z0(cx, -12, knobZ - length / 2), b: z0(cx, -12, knobZ + length / 2) }
+        return { a: z0(cx, p.a.y, knobZ - length / 2), b: z0(cx, p.a.y, knobZ + length / 2) }
       }
-      return { a: z0(cx - length / 2, -12, knobZ), b: z0(cx + length / 2, -12, knobZ) }
+      return { a: z0(cx - length / 2, p.a.y, knobZ), b: z0(cx + length / 2, p.a.y, knobZ) }
     })
     handle = {
       type: handleType,
@@ -503,8 +503,6 @@ function resolveSlide(sketch: Sketch): Model {
   if (sketch.front.wall_right !== false) {
     walls.push([z0(span, 0, 0), z0(span + style.wallBandMm, 0, 0), z0(span + style.wallBandMm, 0, h), z0(span, 0, h)])
   }
-  const mark449 = position === "center" && count === 1 ? z0(panes.find((p) => p.kind === "fixed")?.b.x ?? 0, 0, h + 36) : null
-
   const slideHandles = handleType === "knob" ? null : handle
   return emptyRest({
     depthSign: -1,
@@ -523,11 +521,10 @@ function resolveSlide(sketch: Sketch): Model {
     handle: slideHandles ?? handle,
     grips,
     extraLabels: [
-      { at: z0(span / 2, 0, h + 36), text: "трек", dy: -5 },
-      ...(uOn ? [{ at: z0(span * 0.72, 0, -22), text: "П-профиль", dy: -7 }] : []),
-      ...(mark449 ? [{ at: mark449, text: "449", dy: 6 }] : []),
+      { at: z0(Math.min(70, span * 0.08), 0, h + 36), text: "трек", dy: -10 },
+      ...(uOn ? [{ at: z0(span * 0.84, 0, -22), text: "П-профиль", dy: -9 }] : []),
     ],
-    mark449,
+    mark449: null,
   })
 }
 
