@@ -1,4 +1,4 @@
-export type Layout = "L" | "slide_line" | "walkin"
+export type Layout = "L" | "slide_line" | "walkin" | "corner_slide"
 export type PanelKind = "door" | "fixed"
 export type HingesCount = "auto" | number
 export type BarMode = "none" | "wall_90" | "wall_45" | "along_180"
@@ -29,6 +29,9 @@ export type Sketch = {
   return?: {
     panels: Panel[]
     wall_far?: boolean
+  }
+  corner?: {
+    bottom_u_profile?: boolean
   }
   slide?: {
     /** В линию всегда одна дверь. Две створки и центр в этой версии нет. */

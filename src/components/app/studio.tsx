@@ -1,12 +1,12 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { glassThicknesses, glassTypes, hardwareColors, handleLimits, slide as slideCfg } from "@/config"
+import { cornerSlide, glassThicknesses, glassTypes, hardwareColors, handleLimits, slide as slideCfg } from "@/config"
 import { exampleById, examples } from "@/domain/examples"
 import { viewName } from "@/domain/filename"
 import { autoHingeCount } from "@/domain/hinges"
 import { parseSketch } from "@/domain/parse"
-import { slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import { cornerSideGlass, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
 import { STEPS } from "@/domain/steps"
 import type { BarMode, HandleType, Layout, Panel, Side, Sketch } from "@/domain/types"
 import { validate, warnings } from "@/domain/validate"
@@ -184,6 +184,7 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
         {([
           ["L", "Г-образная распашная", "Дверь у угла и глухой возврат."],
           ["slide_line", "Раздвижная в линию", "Одна глухая и одна дверь, нахлёст с одной стороны."],
+          ["corner_slide", "Угловая раздвижная", "На каждой стороне глухая у стены и дверь у угла. Двери сходятся в углу."],
           ["walkin", "Walk-in", "Одна глухая панель со штангой."],
         ] as const).map(([id, title, hint]) => (
           <button key={id} type="button" aria-pressed={sketch.layout === id} onClick={() => onChange(applyLayout(sketch, id))} className={`rounded-xl border px-4 py-3 text-left ${sketch.layout === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"}`}>
@@ -237,6 +238,13 @@ function SizeStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
           <p className="text-sm text-[#3f3a34]">Стекло двери = проём + нахлёст = {slidingGlassWidth(sketch) ?? "—"} мм. Габарит {slidingOverall(sketch) ?? "—"} мм. Нахлёст {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм с одной стороны, на лист не выносится.</p>
         </>
       )}
+      {sketch.layout === "corner_slide" && (
+        <>
+          <MmField label="Фронт A, по стеклу" value={sketch.front.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })} />
+          <MmField label="Бок B, по стеклу" value={sketch.return?.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, return: { panels: [{ kind: "fixed", width }], wall_far: true } })} />
+          <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)}</p>
+        </>
+      )}
     </div>
   )
 }
@@ -267,6 +275,9 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
       </div>
     )
   }
+  if (sketch.layout === "corner_slide") {
+    return <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)} Нахлёст на лист не выносится. Штанги нет.</p>
+  }
   return (
     <div className="space-y-3">
       {sketch.front.panels.map((panel, index) => (
@@ -281,6 +292,9 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
 
 function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
   if (sketch.layout === "walkin") return <p className="text-sm">У открытой панели нет двери. Этот шаг пропускается.</p>
+  if (sketch.layout === "corner_slide") {
+    return <p className="text-sm text-[#3f3a34]">Двери стоят у угла и едут в противоположные стороны, каждая к своей глухой.</p>
+  }
   if (sketch.layout === "slide_line" && sketch.slide) {
     const door = sketch.slide.fixed_side === "right" ? "слева" : "справа"
     const way = sketch.slide.fixed_side === "right" ? "вправо" : "влево"
@@ -327,7 +341,7 @@ function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: S
           {manual && auto !== sketch.hinges_count && <p className="text-xs text-[#6d665c]">Авто теперь {auto}. Сбросить к авто?</p>}
         </Field>
       )}
-      {sketch.layout !== "slide_line" && (
+      {sketch.layout !== "slide_line" && sketch.layout !== "corner_slide" && (
         <Field label="Штанга">
           <Toggle
             value={sketch.bar?.mode ?? "none"}
@@ -342,6 +356,12 @@ function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: S
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={sketch.slide.bottom_u_profile !== false} onChange={(event) => onChange({ ...sketch, slide: { ...sketch.slide!, bottom_u_profile: event.target.checked } })} />
           Нижний П-профиль
+        </label>
+      )}
+      {sketch.layout === "corner_slide" && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={sketch.corner?.bottom_u_profile !== false} onChange={(event) => onChange({ ...sketch, corner: { bottom_u_profile: event.target.checked } })} />
+          Нижний П-профиль на обеих сторонах
         </label>
       )}
     </div>
@@ -397,6 +417,12 @@ function mirrorReturn(sketch: Sketch, side: Side): Sketch {
   const door = next.front.panels.find((panel) => panel.kind === "door")
   if (door?.swing) door.swing.hinge_edge = side === "left" ? "left" : "right"
   return next
+}
+
+function cornerHint(sketch: Sketch): string {
+  const front = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
+  const side = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
+  return `Глухая = сторона / ${cornerSlide.fixedDivisor}: фронт ${front.fixed} мм, бок ${side.fixed} мм. Дверь = глухая + ${cornerSlide.overlap_mm}: фронт ${front.door} мм, бок ${side.door} мм.`
 }
 
 function setDoorSide(sketch: Sketch, door: Side): Sketch {

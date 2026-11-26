@@ -1,5 +1,5 @@
 import { handleLimits } from "@/config"
-import { slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import { cornerSideGlass, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
 export type IssueCode = "E-REQ" | "E-POS" | "E-RANGE" | "E-CFG"
@@ -71,7 +71,17 @@ export function validate(sketch: Sketch): Issue[] {
     }
   }
 
-  if (!["L", "slide_line", "walkin"].includes(sketch.layout)) {
+  if (sketch.layout === "corner_slide") {
+    const front = sketch.front.panels[0]
+    const side = sketch.return?.panels[0]
+    if (!front || sketch.front.panels.length !== 1) errors.push({ code: "E-CFG", message: "У угловой раздвижной одна ширина фронта." })
+    if (!side) errors.push({ code: "E-CFG", message: "У угловой раздвижной нет ширины бока." })
+    pos("Фронт", front?.width)
+    pos("Бок", side?.width)
+    if (sketch.bar?.mode && sketch.bar.mode !== "none") errors.push({ code: "E-CFG", message: "У угловой раздвижной штанги нет." })
+  }
+
+  if (!["L", "slide_line", "walkin", "corner_slide"].includes(sketch.layout)) {
     errors.push({ code: "E-CFG", message: "Неизвестный тип ограждения." })
   }
   const mode = sketch.bar?.mode
@@ -102,6 +112,11 @@ export function warnings(sketch: Sketch): string[] {
     }
     const glass = slidingGlassWidth(sketch)
     if (glass != null) notes.push(`Стекло створки = проём + нахлёст = ${glass} мм.`)
+  }
+  if (sketch.layout === "corner_slide") {
+    const front = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
+    const side = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
+    notes.push(`Фронт: глухая ${front.fixed} мм, дверь ${front.door} мм. Бок: глухая ${side.fixed} мм, дверь ${side.door} мм.`)
   }
   return notes
 }

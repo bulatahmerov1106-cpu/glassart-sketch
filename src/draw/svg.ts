@@ -35,23 +35,24 @@ export function renderSheet(sketch: Sketch): string {
 
   for (const wall of model.walls) parts.push(hatch(wall.map(svgP)))
   if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b)))
-  if (model.track && model.trackNear) {
-    const face = [model.trackNear.a, model.trackNear.b, model.track.b, model.track.a].map(svgP)
+  for (const band of trackBands(model)) {
+    const face = [band.near.a, band.near.b, band.far.b, band.far.a].map(svgP)
     parts.push(poly(face, style.bar, "#1A1A1A", 0.28, `data-part="track-face"`))
   }
 
-  const returns = model.panes.filter((p) => p.role === "return")
+  const returns = model.panes.filter((p) => p.role === "return" && p.kind !== "sliding")
   const fronts = model.panes.filter((p) => p.role === "front" && p.kind !== "sliding")
   const moving = model.panes.filter((p) => p.kind === "sliding")
   for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true))
   for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false))
-  for (const pane of moving) parts.push(paneFaces(pane, model, svgP, false))
+  for (const pane of moving) parts.push(paneFaces(pane, model, svgP, pane.role === "return"))
   if (model.joint) {
     const a = svgP(model.joint.a)
     const b = svgP(model.joint.b)
     parts.push(`<line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="${style.jointStroke}" data-part="joint"/>`)
   }
   if (model.uProfile) parts.push(channel(svgP(model.uProfile.a), svgP(model.uProfile.b), "u-profile"))
+  if (model.returnUProfile) parts.push(channel(svgP(model.returnUProfile.a), svgP(model.returnUProfile.b), "u-profile"))
   for (const alt of model.altBottom) {
     const a = svgP(alt.seg.a)
     const b = svgP(alt.seg.b)
@@ -59,12 +60,13 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(text((a.x + b.x) / 2, (a.y + b.y) / 2 + 3.2, alt.kind === "101-A" ? "101-А" : "101-2", 6.2, style.muted))
   }
   const rollers = model.rollers.map(svgP)
-  if (model.track) {
-    const a = svgP(model.track.a)
-    const b = svgP(model.track.b)
+  for (const band of trackBands(model)) {
+    const a = svgP(band.far.a)
+    const b = svgP(band.far.b)
     parts.push(`<line data-part="track" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`)
-    const label = trackLabel(a, b, rollers)
-    parts.push(text(label.x, label.y, "трек", 8, style.barDark, `data-part="label"`))
+    const spot = trackLabel(a, b, rollers)
+    const placed = nudgeLabel(spot, "трек", 8, parts, spot)
+    parts.push(text(placed.x, placed.y, "трек", 8, style.barDark, `data-part="label"`))
   }
   for (const p of rollers) {
     parts.push(`<circle data-part="roller" cx="${n(p.x)}" cy="${n(p.y)}" r="2.1" fill="${style.barDark}" stroke="${style.edge}" stroke-width="0.2"/>`)
@@ -199,6 +201,8 @@ function collect(model: Model): V3[] {
   for (const fit of model.fittings) pts.push(fit.at)
   if (model.track) pts.push(model.track.a, model.track.b)
   if (model.trackNear) pts.push(model.trackNear.a, model.trackNear.b)
+  if (model.returnTrack) pts.push(model.returnTrack.a, model.returnTrack.b)
+  if (model.returnTrackNear) pts.push(model.returnTrackNear.a, model.returnTrackNear.b)
   for (const roller of model.rollers) pts.push(roller)
   return pts
 }
@@ -214,6 +218,7 @@ function header(sketch: Sketch): string {
   let title = "Glass Art   ·   Душевая перегородка"
   if (sketch.layout === "L") title += ` Г-образная 90°   ·   ${front}×${depth}×${sketch.height}`
   else if (sketch.layout === "walkin") title += ` Walk-in   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.height}`
+  else if (sketch.layout === "corner_slide") title += ` Угловая раздвижная   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.return?.panels[0]?.width ?? 0}×${sketch.height}`
   else title += ` Раздвижная в линию   ·   ${slidingOverall(sketch) ?? 0}×${sketch.height}`
   const sub = `Фронтальная косоугольная (кабинетная) проекция   ·   сокращение глубины 1:2   ·   размеры по стеклу, мм   ·   принято: стекло ${sketch.glass.thickness} мм`
   return `${text(sheet.widthMm / 2, 13.2, title, style.titlePt, style.frameColor, `font-weight="700" data-role="header"`)}
@@ -271,11 +276,28 @@ function hatch(pts: P2[]): string {
 }
 
 function channel(a: P2, b: P2, part: string): string {
-  const y = a.y
-  return `<line data-part="${part}" x1="${n(a.x)}" y1="${n(y)}" x2="${n(b.x)}" y2="${n(y)}" stroke="${style.bar}" stroke-width="1.3"/>
-  <line x1="${n(a.x)}" y1="${n(y + 2.4)}" x2="${n(b.x)}" y2="${n(y + 2.4)}" stroke="${style.bar}" stroke-width="0.7"/>
-  <line x1="${n(a.x)}" y1="${n(y)}" x2="${n(a.x)}" y2="${n(y + 2.4)}" stroke="${style.bar}" stroke-width="0.7"/>
-  <line x1="${n(b.x)}" y1="${n(y)}" x2="${n(b.x)}" y2="${n(y + 2.4)}" stroke="${style.bar}" stroke-width="0.7"/>`
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy) || 1
+  let ox = (-dy / len) * 2.4
+  let oy = (dx / len) * 2.4
+  if (oy < 0) {
+    ox = -ox
+    oy = -oy
+  }
+  const c = { x: a.x + ox, y: a.y + oy }
+  const d = { x: b.x + ox, y: b.y + oy }
+  return `<line data-part="${part}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="1.3"/>
+  <line x1="${n(c.x)}" y1="${n(c.y)}" x2="${n(d.x)}" y2="${n(d.y)}" stroke="${style.bar}" stroke-width="0.7"/>
+  <line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(c.x)}" y2="${n(c.y)}" stroke="${style.bar}" stroke-width="0.7"/>
+  <line x1="${n(b.x)}" y1="${n(b.y)}" x2="${n(d.x)}" y2="${n(d.y)}" stroke="${style.bar}" stroke-width="0.7"/>`
+}
+
+function trackBands(model: Model): { far: { a: V3; b: V3 }; near: { a: V3; b: V3 } }[] {
+  const bands = []
+  if (model.track && model.trackNear) bands.push({ far: model.track, near: model.trackNear })
+  if (model.returnTrack && model.returnTrackNear) bands.push({ far: model.returnTrack, near: model.returnTrackNear })
+  return bands
 }
 
 function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.5, avoid: P2[] = []): string {

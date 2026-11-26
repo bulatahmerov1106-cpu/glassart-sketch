@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import { projection, sheet, slide } from "./config"
 import {
+  exampleCorner900,
   exampleL970,
   exampleLMirror,
   exampleSlideDoorLeft,
@@ -11,7 +12,7 @@ import {
   examples,
 } from "./domain/examples"
 import { autoHingeCount } from "./domain/hinges"
-import { resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
+import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
@@ -164,7 +165,7 @@ test("AC-13 зеркальная Г 1200×900", () => {
 
 test("AC-14 генерация примеров быстрее 3 с", () => {
   const started = Date.now()
-  for (const sketch of [exampleL970, exampleLMirror, exampleWalk, exampleSlideSide, exampleSlideDoorLeft]) {
+  for (const sketch of [exampleL970, exampleLMirror, exampleWalk, exampleSlideSide, exampleSlideDoorLeft, exampleCorner900]) {
     renderSheet(sketch)
   }
   assert.ok(Date.now() - started < 3000)
@@ -278,6 +279,52 @@ test("AC-20 в линии одна глухая и одна дверь", () => {
   center.slide = { ...center.slide!, position: "center" } as typeof center.slide
   center.front.panels = [{ kind: "fixed", width: 500 }, { kind: "fixed", width: 500 }]
   assert.ok(validate(center).some((issue) => issue.code === "E-CFG"))
+})
+
+test("угловая раздвижная 900×900: две двери к своим глухим", () => {
+  const front = cornerSideGlass(900)
+  const side = cornerSideGlass(900)
+  assert.equal(front.fixed, 450)
+  assert.equal(front.door, 490)
+  assert.deepEqual(side, front)
+  const model = resolve(exampleCorner900)
+  const fixed = model.panes.filter((pane) => pane.kind === "fixed")
+  const doors = model.panes.filter((pane) => pane.kind === "sliding")
+  assert.equal(fixed.length, 2)
+  assert.equal(doors.length, 2)
+  assert.ok(fixed.every((pane) => pane.width === 450))
+  assert.ok(doors.every((pane) => pane.width === 490))
+  const frontDoor = doors.find((pane) => pane.role === "front")
+  const sideDoor = doors.find((pane) => pane.role === "return")
+  assert.ok(frontDoor && sideDoor)
+  assert.equal(frontDoor.a.x, 0)
+  assert.equal(sideDoor.a.y, 0)
+  assert.equal(model.bars.length, 0)
+  assert.equal(model.hinges.length, 0)
+  assert.ok(model.track && model.returnTrack)
+  assert.equal(model.track.a.z, 2000 - slide.trackBelowTopMm)
+  assert.equal(model.returnTrack.a.z, model.track.a.z)
+  assert.ok(model.track.a.y > 0)
+  assert.ok(model.returnTrack.a.x > 0)
+  assert.equal(model.rollers.length, 2)
+  assert.ok(model.rollers.every((roller) => roller.z === model.track!.a.z))
+  const frontArrow = model.slideArrows.find((arrow) => arrow.a.y === arrow.b.y)
+  const sideArrow = model.slideArrows.find((arrow) => arrow.a.x === arrow.b.x)
+  assert.ok(frontArrow && frontArrow.b.x > frontArrow.a.x)
+  assert.ok(sideArrow && sideArrow.b.y > sideArrow.a.y)
+  assert.ok(model.uProfile && model.returnUProfile)
+  assert.ok(model.handle && model.handle.type === "knob" && model.handle.at.length === 2)
+  const words = texts(renderSheet(exampleCorner900))
+  assert.ok(words.includes("900"))
+  assert.ok(words.includes("2000"))
+  assert.ok(words.includes("трек"))
+  assert.ok(words.includes("П-профиль"))
+  assert.equal(words.includes("40"), false)
+  assert.equal(words.includes("штанга"), false)
+  const svg = renderSheet(exampleCorner900)
+  assert.equal(svg.includes('data-part="hinge"'), false)
+  assert.ok((svg.match(/data-part="track"/g) ?? []).length >= 2)
+  assert.equal(validate(exampleCorner900).length, 0)
 })
 
 test("AC-21 скоба 200–500 строится, вне диапазона нет", () => {

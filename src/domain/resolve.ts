@@ -1,4 +1,4 @@
-import { handleLimits, hinges as hingeCfg, slide as slideCfg, style } from "@/config"
+import { cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, style } from "@/config"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
 import type { Panel, Sketch, Side } from "@/domain/types"
 
@@ -42,8 +42,12 @@ export type Model = {
   track: Seg | null
   /** Передняя кромка трека, сразу за стеклом. */
   trackNear: Seg | null
+  /** Трек боковой стороны угловой раздвижной. */
+  returnTrack: Seg | null
+  returnTrackNear: Seg | null
   rollers: V3[]
   uProfile: Seg | null
+  returnUProfile: Seg | null
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
   dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean }[]
@@ -56,6 +60,7 @@ const z0 = (x: number, y: number, z: number): V3 => ({ x, y, z })
 export function resolve(sketch: Sketch): Model {
   if (sketch.layout === "L") return resolveL(sketch)
   if (sketch.layout === "walkin") return resolveWalk(sketch)
+  if (sketch.layout === "corner_slide") return resolveCorner(sketch)
   return resolveSlide(sketch)
 }
 
@@ -234,8 +239,11 @@ function resolveL(sketch: Sketch): Model {
     cornerJoint,
     track: null,
     trackNear: null,
+    returnTrack: null,
+    returnTrackNear: null,
     rollers: [],
     uProfile: null,
+    returnUProfile: null,
     altBottom: [],
     seals: [],
     dims,
@@ -507,6 +515,155 @@ function resolveSlide(sketch: Sketch): Model {
   })
 }
 
+/** Глухое и дверь на одной стороне угловой раздвижной. */
+export function cornerSideGlass(width: number): { fixed: number; door: number } {
+  const fixed = width / cornerSlide.fixedDivisor
+  return { fixed, door: fixed + cornerSlide.overlap_mm }
+}
+
+function resolveCorner(sketch: Sketch): Model {
+  const h = sketch.height
+  const frontW = sketch.front.panels[0]?.width ?? 0
+  const sideW = sketch.return?.panels[0]?.width ?? 0
+  const frontGlass = cornerSideGlass(frontW)
+  const sideGlass = cornerSideGlass(sideW)
+  const doorForward = 32
+  const panes: Pane[] = []
+  panes.push({
+    kind: "fixed",
+    role: "front",
+    a: z0(frontW - frontGlass.fixed, 0, 0),
+    b: z0(frontW, 0, 0),
+    width: frontGlass.fixed,
+    label: `глухая ${trimNum(frontGlass.fixed)}`,
+    labelAt: z0(frontW - frontGlass.fixed / 2, 0, h * 0.38),
+  })
+  panes.push({
+    kind: "sliding",
+    role: "front",
+    a: z0(0, -doorForward, 0),
+    b: z0(frontGlass.door, -doorForward, 0),
+    width: frontGlass.door,
+    label: `раздвижная ${trimNum(frontGlass.door)}`,
+    labelAt: z0(frontGlass.door * 0.62, -doorForward, h * 0.34),
+  })
+  panes.push({
+    kind: "fixed",
+    role: "return",
+    a: z0(0, sideW - sideGlass.fixed, 0),
+    b: z0(0, sideW, 0),
+    width: sideGlass.fixed,
+    label: `глухая ${trimNum(sideGlass.fixed)}`,
+    labelAt: z0(0, sideW - sideGlass.fixed / 2, h * 0.4),
+  })
+  panes.push({
+    kind: "sliding",
+    role: "return",
+    a: z0(doorForward, 0, 0),
+    b: z0(doorForward, sideGlass.door, 0),
+    width: sideGlass.door,
+    label: `раздвижная ${trimNum(sideGlass.door)}`,
+    labelAt: z0(doorForward, sideGlass.door * 0.62, h * 0.58),
+  })
+
+  const trackZ = h - slideCfg.trackBelowTopMm
+  const track: Seg = { a: z0(0, slideCfg.trackDepthMm, trackZ), b: z0(frontW, slideCfg.trackDepthMm, trackZ) }
+  const trackNear: Seg = { a: z0(0, slideCfg.trackFrontMm, trackZ), b: z0(frontW, slideCfg.trackFrontMm, trackZ) }
+  const sideFar = sideTrackShift(slideCfg.trackDepthMm)
+  const sideNear = sideTrackShift(slideCfg.trackFrontMm)
+  const returnTrack: Seg = { a: z0(sideFar, 0, trackZ), b: z0(sideFar, sideW, trackZ) }
+  const returnTrackNear: Seg = { a: z0(sideNear, 0, trackZ), b: z0(sideNear, sideW, trackZ) }
+  const rollers = [
+    z0(frontGlass.door / 2, slideCfg.trackDepthMm, trackZ),
+    z0(sideFar, sideGlass.door / 2, trackZ),
+  ]
+  const uOn = sketch.corner?.bottom_u_profile !== false
+  const uProfile = uOn ? { a: z0(0, 0, -22), b: z0(frontW, 0, -22) } : null
+  const returnUProfile = uOn ? { a: z0(0, 0, -22), b: z0(0, sideW, -22) } : null
+
+  const arrows: Seg[] = [
+    {
+      a: z0(frontGlass.door * 0.35, -doorForward, h * 0.68),
+      b: z0(frontGlass.door * 0.35 + Math.min(180, frontGlass.door * 0.35), -doorForward, h * 0.68),
+    },
+    {
+      a: z0(doorForward, sideGlass.door * 0.35, h * 0.68),
+      b: z0(doorForward, sideGlass.door * 0.35 + Math.min(180, sideGlass.door * 0.35), h * 0.68),
+    },
+  ]
+
+  const knobZ = sketch.handle?.center_height === "mid" || sketch.handle?.center_height == null ? h / 2 : sketch.handle.center_height
+  const doors = panes.filter((pane) => pane.kind === "sliding")
+  const handleType = sketch.handle?.type ?? "knob"
+  let handle: Model["handle"] = null
+  let grips: Seg[] = []
+  if (handleType === "knob") {
+    handle = { type: "knob", at: doors.map((pane) => z0((pane.a.x + pane.b.x) / 2, (pane.a.y + pane.b.y) / 2, knobZ)) }
+  } else {
+    const length = sketch.handle?.length ?? handleLimits.defaultLength
+    grips = doors.map((pane) => {
+      const cx = (pane.a.x + pane.b.x) / 2
+      const cy = (pane.a.y + pane.b.y) / 2
+      if (handleType === "vertical") return { a: z0(cx, cy, knobZ - length / 2), b: z0(cx, cy, knobZ + length / 2) }
+      if (pane.role === "return") return { a: z0(cx, cy - length / 2, knobZ), b: z0(cx, cy + length / 2, knobZ) }
+      return { a: z0(cx - length / 2, cy, knobZ), b: z0(cx + length / 2, cy, knobZ) }
+    })
+    handle = { type: handleType, length, a: grips[0].a, b: grips[0].b, gripA: grips[0].a, gripB: grips[0].b }
+  }
+
+  const walls: V3[][] = []
+  const band = style.wallBandMm
+  const over = style.wallOverMm
+  walls.push([
+    z0(frontW, 0, -over),
+    z0(frontW + band, 0, -over),
+    z0(frontW + band, 0, h + over),
+    z0(frontW, 0, h + over),
+  ])
+  walls.push([
+    z0(0, sideW, -over),
+    z0(-band, sideW, -over),
+    z0(-band, sideW, h + over),
+    z0(0, sideW, h + over),
+  ])
+
+  const dims: Model["dims"] = [
+    { a: z0(0, 0, 0), b: z0(frontW, 0, 0), text: String(frontW), offset: -18 },
+    { a: z0(frontW, 0, 0), b: z0(frontW, 0, h), text: String(h), offset: -14 },
+    { a: z0(0, 0, 0), b: z0(0, sideW, 0), text: String(sideW), offset: 16, along: 0.72 },
+  ]
+
+  return emptyRest({
+    depthSign: -1,
+    height: h,
+    panes,
+    walls,
+    joint: { a: z0(0, 0, 0), b: z0(0, 0, h) },
+    dims,
+    track,
+    trackNear,
+    returnTrack,
+    returnTrackNear,
+    rollers,
+    uProfile,
+    returnUProfile,
+    slideArrows: arrows,
+    handle,
+    grips,
+    extraLabels: uOn ? [{ at: z0(frontW * 0.82, 0, -22), text: "П-профиль", dy: -9 }] : [],
+  })
+}
+
+/** Сдвиг бокового трека внутрь угла, чтобы в проекции он выглядел так же, как фронтальный. */
+function sideTrackShift(depthMm: number): number {
+  const rad = (projection.angleDeg * Math.PI) / 180
+  return depthMm * projection.k * Math.cos(rad)
+}
+
+function trimNum(value: number): string {
+  return String(Math.round(value * 10) / 10).replace(/\.0$/, "")
+}
+
 function emptyRest(partial: Partial<Model> & Pick<Model, "depthSign" | "height" | "panes">): Model {
   return {
     walls: [],
@@ -522,8 +679,11 @@ function emptyRest(partial: Partial<Model> & Pick<Model, "depthSign" | "height" 
     cornerJoint: null,
     track: null,
     trackNear: null,
+    returnTrack: null,
+    returnTrackNear: null,
     rollers: [],
     uProfile: null,
+    returnUProfile: null,
     altBottom: [],
     seals: [],
     dims: [],

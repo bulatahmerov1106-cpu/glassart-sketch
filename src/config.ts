@@ -19,6 +19,13 @@ export const hinges = {
   offsetFromEdgesMm: 300,
 } as const
 
+export const cornerSlide = {
+  /** Глухое на стороне = ширина стороны / fixedDivisor. */
+  fixedDivisor: 2,
+  /** Дверь = ширина стороны / fixedDivisor + overlap_mm. На листе не подписывается. */
+  overlap_mm: 40,
+} as const
+
 export const slide = {
   /** Нахлёст створки на соседа, мм. На листе не подписывается. */
   overlap_mm: 40,
