@@ -183,7 +183,7 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
       <div className="grid gap-2">
         {([
           ["L", "Г-образная распашная", "Дверь у угла и глухой возврат."],
-          ["slide_line", "Раздвижная в линию", "Одна створка: сбоку или по центру."],
+          ["slide_line", "Раздвижная в линию", "Одна глухая и одна дверь, нахлёст с одной стороны."],
           ["walkin", "Walk-in", "Одна глухая панель со штангой."],
         ] as const).map(([id, title, hint]) => (
           <button key={id} type="button" aria-pressed={sketch.layout === id} onClick={() => onChange(applyLayout(sketch, id))} className={`rounded-xl border px-4 py-3 text-left ${sketch.layout === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"}`}>
@@ -198,8 +198,8 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
         </Field>
       )}
       {sketch.layout === "slide_line" && sketch.slide && (
-        <Field label="Позиция створки">
-          <Toggle value={sketch.slide.position ?? "side"} options={[["side", "Сбоку, схема 24"], ["center", "По центру, схема 25"]]} onChange={(position) => onChange(setSlidePosition(sketch, position as "side" | "center"))} />
+        <Field label="Дверь">
+          <Toggle value={sketch.slide.fixed_side === "right" ? "left" : "right"} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(door) => onChange(setDoorSide(sketch, door as Side))} />
         </Field>
       )}
       <div>
@@ -232,11 +232,9 @@ function SizeStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
       )}
       {sketch.layout === "slide_line" && sketch.slide && (
         <>
-          {sketch.front.panels.map((panel, index) => (
-            <MmField key={index} label={`Глухая ${index + 1}`} value={panel.width} onChange={(width) => onChange(setPanel(sketch, index, { ...panel, width }))} />
-          ))}
+          <MmField label="Глухая" value={sketch.front.panels[0]?.width ?? 0} onChange={(width) => onChange(setPanel(sketch, 0, { kind: "fixed", width }))} />
           <MmField label="Проём, световой проход" value={sketch.slide.opening} onChange={(opening) => onChange({ ...sketch, slide: { ...sketch.slide!, opening } })} />
-          <p className="text-sm text-[#3f3a34]">Стекло створки = проём + нахлёст = {slidingGlassWidth(sketch) ?? "—"} мм. Габарит {slidingOverall(sketch) ?? "—"} мм. Нахлёст {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм на лист не выносится.</p>
+          <p className="text-sm text-[#3f3a34]">Стекло двери = проём + нахлёст = {slidingGlassWidth(sketch) ?? "—"} мм. Габарит {slidingOverall(sketch) ?? "—"} мм. Нахлёст {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм с одной стороны, на лист не выносится.</p>
         </>
       )}
     </div>
@@ -262,12 +260,10 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
   if (sketch.layout === "slide_line" && sketch.slide) {
     return (
       <div className="space-y-3">
-        {sketch.slide.moving_count === 1 && sketch.slide.position !== "center" && (
-          <Field label="Глухая">
-            <Toggle value={sketch.slide.fixed_side ?? "left"} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(fixed_side) => onChange({ ...sketch, slide: { ...sketch.slide!, fixed_side: fixed_side as Side } })} />
-          </Field>
-        )}
-        <p className="text-sm text-[#3f3a34]">Нахлёст из конфига: {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм. Ширину стекла створки вводить не нужно.</p>
+        <Field label="Дверь">
+          <Toggle value={sketch.slide.fixed_side === "right" ? "left" : "right"} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(door) => onChange(setDoorSide(sketch, door as Side))} />
+        </Field>
+        <p className="text-sm text-[#3f3a34]">Нахлёст из конфига: {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм с одной стороны. Ширину стекла двери вводить не нужно.</p>
       </div>
     )
   }
@@ -286,11 +282,9 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
 function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
   if (sketch.layout === "walkin") return <p className="text-sm">У открытой панели нет двери. Этот шаг пропускается.</p>
   if (sketch.layout === "slide_line" && sketch.slide) {
-    return (
-      <Field label="Куда сдвигается створка">
-        <Toggle value={sketch.slide.direction} options={[["left", "Влево, на глухую"], ["right", "Вправо"]]} onChange={(direction) => onChange({ ...sketch, slide: { ...sketch.slide!, direction: direction as "left" | "right" } })} />
-      </Field>
-    )
+    const door = sketch.slide.fixed_side === "right" ? "слева" : "справа"
+    const way = sketch.slide.fixed_side === "right" ? "вправо" : "влево"
+    return <p className="text-sm text-[#3f3a34]">Дверь {door} и едет {way}, на глухую. Нахлёст только с этой стороны.</p>
   }
   const index = sketch.front.panels.findIndex((panel) => panel.kind === "door")
   const door = sketch.front.panels[index]
@@ -405,14 +399,13 @@ function mirrorReturn(sketch: Sketch, side: Side): Sketch {
   return next
 }
 
-function setSlidePosition(sketch: Sketch, position: "side" | "center"): Sketch {
-  const panels: Panel[] = position === "center"
-    ? [{ kind: "fixed", width: 500 }, { kind: "fixed", width: 500 }]
-    : [{ kind: "fixed", width: 600 }]
+function setDoorSide(sketch: Sketch, door: Side): Sketch {
+  const fixed_side: Side = door === "left" ? "right" : "left"
+  const width = sketch.front.panels.find((panel) => panel.kind === "fixed")?.width ?? 600
   return {
     ...sketch,
-    front: { ...sketch.front, panels },
-    slide: { ...sketch.slide!, moving_count: 1, position, opening: position === "center" ? 800 : 600 },
+    front: { ...sketch.front, panels: [{ kind: "fixed", width }] },
+    slide: { ...sketch.slide!, moving_count: 1, fixed_side, direction: door === "left" ? "right" : "left" },
   }
 }
 

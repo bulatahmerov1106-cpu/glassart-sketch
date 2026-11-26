@@ -31,12 +31,13 @@ export type Sketch = {
     wall_far?: boolean
   }
   slide?: {
-    /** В линию — только одна створка. Две бывают у угловой, её в этой версии нет. */
+    /** В линию всегда одна дверь. Две створки и центр в этой версии нет. */
     moving_count: 1
-    position?: "side" | "center"
+    /** Сторона глухой. Дверь стоит с другой стороны. */
     fixed_side?: Side
     opening: number
     overlap_mm?: number
+    /** Куда едет дверь: на глухую. */
     direction: "left" | "right"
     system?: string
     kit?: string

@@ -366,7 +366,6 @@ function resolveSlide(sketch: Sketch): Model {
   const h = sketch.height
   const overlap = sketch.slide?.overlap_mm ?? slideCfg.overlap_mm
   const opening = sketch.slide?.opening ?? 0
-  const position = sketch.slide?.position ?? "side"
   const fixedSide = sketch.slide?.fixed_side ?? "left"
   const fixeds = sketch.front.panels.filter((p) => p.kind === "fixed")
   const panes: Pane[] = []
@@ -395,23 +394,14 @@ function resolveSlide(sketch: Sketch): Model {
     })
   }
 
-  if (position !== "center") {
-    const fw = fixeds[0]?.width ?? 0
-    const glass = opening + overlap
-    if (fixedSide === "left") {
-      pushFixed(0, fw)
-      pushSliding(fw - overlap, glass)
-    } else {
-      pushSliding(0, glass)
-      pushFixed(opening, fw)
-    }
+  const fw = fixeds[0]?.width ?? 0
+  const glass = opening + overlap
+  if (fixedSide === "left") {
+    pushFixed(0, fw)
+    pushSliding(fw - overlap, glass)
   } else {
-    const left = fixeds[0]?.width ?? 0
-    const right = fixeds[1]?.width ?? 0
-    const glass = opening + 2 * overlap
-    pushFixed(0, left)
-    pushSliding(left - overlap, glass)
-    pushFixed(left + opening, right)
+    pushSliding(0, glass)
+    pushFixed(opening, fw)
   }
 
   const span = overall
@@ -437,20 +427,19 @@ function resolveSlide(sketch: Sketch): Model {
   }
   const seals: Seg[] = []
   if (sketch.slide?.seals?.outer_212 !== false) {
+    const fixedPane = panes.find((p) => p.kind === "fixed")
+    const fixedMid = fixedPane ? (fixedPane.a.x + fixedPane.b.x) / 2 : span / 2
     for (const p of panes.filter((p) => p.kind === "sliding")) {
-      const outerX = p.a.x < span / 2 ? p.a.x : p.b.x
+      const outerX = Math.abs(p.a.x - fixedMid) > Math.abs(p.b.x - fixedMid) ? p.a.x : p.b.x
       seals.push({ a: z0(outerX, -12, h * 0.2), b: z0(outerX, -12, h * 0.8) })
     }
   }
   const arrows: Seg[] = []
   const sliding = panes.filter((p) => p.kind === "sliding")
-  const dir = sketch.slide?.direction ?? "left"
   for (const p of sliding) {
     const midX = (p.a.x + p.b.x) / 2
     const len = Math.min(180, p.width * 0.35)
-    const sign = position === "side"
-      ? (fixedSide === "left" ? -1 : 1)
-      : (dir === "right" ? 1 : -1)
+    const sign = fixedSide === "left" ? -1 : 1
     arrows.push({
       a: z0(midX - sign * len / 2, p.a.y, h * 0.68),
       b: z0(midX + sign * len / 2, p.a.y, h * 0.68),
@@ -556,9 +545,7 @@ function mid(a: V3, b: V3): V3 {
 export function slidingGlassWidth(sketch: Sketch): number | null {
   if (sketch.layout !== "slide_line" || !sketch.slide) return null
   const overlap = sketch.slide.overlap_mm ?? slideCfg.overlap_mm
-  const opening = sketch.slide.opening
-  if (sketch.slide.position === "center") return opening + 2 * overlap
-  return opening + overlap
+  return sketch.slide.opening + overlap
 }
 
 export function slidingOverall(sketch: Sketch): number | null {

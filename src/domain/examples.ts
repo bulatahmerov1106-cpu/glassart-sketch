@@ -73,7 +73,6 @@ export const exampleSlideSide: Sketch = {
   front: { panels: [{ kind: "fixed", width: 600 }], wall_left: true, wall_right: true },
   slide: {
     moving_count: 1,
-    position: "side",
     fixed_side: "left",
     opening: 600,
     overlap_mm: 40,
@@ -88,27 +87,20 @@ export const exampleSlideSide: Sketch = {
   sheet: { format: "A4", orientation: "portrait", scale: "auto" },
 }
 
-/** Раздвижная, 1 створка по центру, схема №25. */
-export const exampleSlideCenter: Sketch = {
+/** Та же схема №24, дверь слева, глухая справа. */
+export const exampleSlideDoorLeft: Sketch = {
   schema_version: "1.3",
   layout: "slide_line",
   height: 2000,
   glass: { thickness: 8, type: "clear" },
   hardware: { color: "PC" },
-  front: {
-    panels: [
-      { kind: "fixed", width: 500 },
-      { kind: "fixed", width: 500 },
-    ],
-    wall_left: true,
-    wall_right: true,
-  },
+  front: { panels: [{ kind: "fixed", width: 600 }], wall_left: true, wall_right: true },
   slide: {
     moving_count: 1,
-    position: "center",
-    opening: 800,
+    fixed_side: "right",
+    opening: 600,
     overlap_mm: 40,
-    direction: "left",
+    direction: "right",
     system: "prado_500",
     kit: "prado_510",
     bottom_u_profile: true,
@@ -123,8 +115,8 @@ export const examples: { id: string; title: string; sketch: Sketch }[] = [
   { id: "g90-970", title: "Г-образная 970×970", sketch: exampleL970 },
   { id: "g90-1200x900", title: "Г-образная 1200×900, зеркало", sketch: exampleLMirror },
   { id: "walkin-620", title: "Walk-in 620×2085", sketch: exampleWalk },
-  { id: "slide-side", title: "Раздвижная, створка сбоку", sketch: exampleSlideSide },
-  { id: "slide-center", title: "Раздвижная, створка по центру", sketch: exampleSlideCenter },
+  { id: "slide-side", title: "Раздвижная, дверь справа", sketch: exampleSlideSide },
+  { id: "slide-door-left", title: "Раздвижная, дверь слева", sketch: exampleSlideDoorLeft },
 ]
 
 export function exampleById(id: string): Sketch | undefined {

@@ -47,13 +47,18 @@ export function validate(sketch: Sketch): Issue[] {
     if (!slide) errors.push({ code: "E-CFG", message: "Нет параметров раздвижной." })
     else {
       if (slide.moving_count !== 1) {
-        errors.push({ code: "E-CFG", message: "У раздвижной в линию одна створка: сбоку или по центру. Две створки бывают только у угловой, её в этой версии нет." })
+        errors.push({ code: "E-CFG", message: "У раздвижной в линию одна дверь и одна глухая. Две створки бывают только у угловой, её в этой версии нет." })
+      }
+      const raw = slide as { position?: string }
+      if (raw.position === "center") {
+        errors.push({ code: "E-CFG", message: "Створку по центру не делают: глухая с одной стороны, дверь с другой." })
       }
       pos("Проём", slide.opening)
-      if (slide.position === "center" && sketch.front.panels.filter((p) => p.kind === "fixed").length < 2) {
-        errors.push({ code: "E-CFG", message: "Для створки по центру нужны две глухие." })
+      const fixed = sketch.front.panels.filter((p) => p.kind === "fixed")
+      if (fixed.length !== 1 || sketch.front.panels.length !== 1) {
+        errors.push({ code: "E-CFG", message: "В линии ровно два стекла: одна глухая и одна дверь." })
       }
-      for (const panel of sketch.front.panels) pos("Ширина глухой", panel.width)
+      for (const panel of fixed) pos("Ширина глухой", panel.width)
     }
   }
 

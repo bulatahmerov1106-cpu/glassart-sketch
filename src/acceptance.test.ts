@@ -5,7 +5,7 @@ import { projection, sheet, slide } from "./config"
 import {
   exampleL970,
   exampleLMirror,
-  exampleSlideCenter,
+  exampleSlideDoorLeft,
   exampleSlideSide,
   exampleWalk,
   examples,
@@ -164,7 +164,7 @@ test("AC-13 зеркальная Г 1200×900", () => {
 
 test("AC-14 генерация примеров быстрее 3 с", () => {
   const started = Date.now()
-  for (const sketch of [exampleL970, exampleLMirror, exampleWalk, exampleSlideSide, exampleSlideCenter]) {
+  for (const sketch of [exampleL970, exampleLMirror, exampleWalk, exampleSlideSide, exampleSlideDoorLeft]) {
     renderSheet(sketch)
   }
   assert.ok(Date.now() - started < 3000)
@@ -179,13 +179,15 @@ test("подписи не пересекаются с текстом, петля
     assert.deepEqual(graphics, [], `${example.id}: ${graphics.join("; ")}`)
     assert.equal(texts(svg).includes("449"), false, example.id)
   }
-  const center = resolve(exampleSlideCenter)
-  const moving = center.panes.find((pane) => pane.kind === "sliding")
-  const fixeds = center.panes.filter((pane) => pane.kind === "fixed")
-  assert.ok(moving)
-  assert.ok(moving.a.x < fixeds[0].b.x)
-  assert.ok(moving.b.x > fixeds[1].a.x)
-  assert.ok(moving.a.y < fixeds[0].a.y)
+  for (const sketch of [exampleSlideSide, exampleSlideDoorLeft]) {
+    const model = resolve(sketch)
+    const moving = model.panes.find((pane) => pane.kind === "sliding")
+    const fixed = model.panes.find((pane) => pane.kind === "fixed")
+    assert.ok(moving && fixed)
+    const overlap = Math.min(moving.b.x, fixed.b.x) - Math.max(moving.a.x, fixed.a.x)
+    assert.ok(Math.abs(overlap - 40) < 1, sketch.slide?.fixed_side)
+    assert.ok(moving.a.y < fixed.a.y)
+  }
 })
 
 test("AC-15 только 2D, без теней", () => {
@@ -235,13 +237,19 @@ test("AC-17 раздвижная, 1 створка сбоку", () => {
   assert.equal(svg.includes('data-part="hinge"'), false)
 })
 
-test("AC-18 раздвижная, 1 створка по центру", () => {
-  assert.equal(slidingOverall(exampleSlideCenter), 1800)
-  assert.equal(slidingGlassWidth(exampleSlideCenter), 880)
-  const svg = renderSheet(exampleSlideCenter)
-  const words = texts(svg)
-  assert.ok(words.some((word) => word.includes("880")))
-  assert.ok(words.some((word) => word.includes("1800")))
+test("AC-18 раздвижная, дверь слева", () => {
+  assert.equal(slidingOverall(exampleSlideDoorLeft), 1200)
+  assert.equal(slidingGlassWidth(exampleSlideDoorLeft), 640)
+  const model = resolve(exampleSlideDoorLeft)
+  const moving = model.panes.find((pane) => pane.kind === "sliding")
+  const fixed = model.panes.find((pane) => pane.kind === "fixed")
+  assert.ok(moving && fixed)
+  assert.equal(moving.a.x, 0)
+  assert.equal(fixed.a.x, 600)
+  assert.ok(model.slideArrows[0].b.x > model.slideArrows[0].a.x)
+  const words = texts(renderSheet(exampleSlideDoorLeft))
+  assert.ok(words.some((word) => word.includes("640")))
+  assert.ok(words.some((word) => word.includes("1200")))
   assert.equal(words.includes("40"), false)
   assert.equal(words.includes("449"), false)
   assert.ok(words.includes("трек"))
@@ -256,13 +264,20 @@ test("AC-19 без нижнего П-профиля низ как на учеб�
   assert.match(svg, /101-А|101-2/)
 })
 
-test("AC-20 у раздвижной в линию только одна створка", () => {
-  assert.equal(examples.some((item) => item.id === "slide-two"), false)
-  assert.equal(resolve(exampleSlideSide).panes.filter((pane) => pane.kind === "sliding").length, 1)
-  assert.equal(resolve(exampleSlideCenter).panes.filter((pane) => pane.kind === "sliding").length, 1)
+test("AC-20 в линии одна глухая и одна дверь", () => {
+  assert.equal(examples.some((item) => item.id === "slide-two" || item.id === "slide-center"), false)
+  for (const sketch of [exampleSlideSide, exampleSlideDoorLeft]) {
+    const panes = resolve(sketch).panes
+    assert.equal(panes.filter((pane) => pane.kind === "sliding").length, 1)
+    assert.equal(panes.filter((pane) => pane.kind === "fixed").length, 1)
+  }
   const two = structuredClone(exampleSlideSide)
   two.slide = { ...two.slide!, moving_count: 2 as unknown as 1 }
   assert.ok(validate(two).some((issue) => issue.code === "E-CFG"))
+  const center = structuredClone(exampleSlideSide)
+  center.slide = { ...center.slide!, position: "center" } as typeof center.slide
+  center.front.panels = [{ kind: "fixed", width: 500 }, { kind: "fixed", width: 500 }]
+  assert.ok(validate(center).some((issue) => issue.code === "E-CFG"))
 })
 
 test("AC-21 скоба 200–500 строится, вне диапазона нет", () => {
