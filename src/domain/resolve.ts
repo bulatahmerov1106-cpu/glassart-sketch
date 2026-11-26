@@ -113,7 +113,7 @@ function resolveL(sketch: Sketch): Model {
     const count = hingeCountFor(sketch, door.width)
     for (const z of hingeZs(h, count, offset)) hinges.push(z0(hingeX, 0, z))
     joint = { a: z0(meetX, 0, 0), b: z0(meetX, 0, h) }
-    handle = swingHandle(sketch, doorPane, hingeEdge, h)
+    handle = swingHandle(sketch, doorPane, hingeEdge)
     const out = (door.swing?.direction ?? "out") === "out"
     const inward = !out
     swingArrow = {
@@ -264,37 +264,25 @@ function frontPane(panel: Panel, x0: number, x1: number, h: number): Pane {
   }
 }
 
-function swingHandle(sketch: Sketch, door: Pane, hingeEdge: Side, h: number): Model["handle"] {
+function swingHandle(sketch: Sketch, door: Pane, hingeEdge: Side): Model["handle"] {
   const spec = sketch.handle
   const type = spec?.type ?? "horizontal"
   const meetX = hingeEdge === "left" ? door.b.x : door.a.x
   const into = hingeEdge === "left" ? -1 : 1
   const edge = spec?.edge_offset ?? handleLimits.edgeOffset
   const zc = typeof spec?.center_height === "number" ? spec.center_height : handleLimits.centerHeight
-  if (type === "knob") return { type: "knob", at: [z0(meetX + into * Math.max(edge, 80), 0, h / 2)] }
+  const centerX = meetX + into * edge
+  if (type === "knob") return { type: "knob", at: [z0(centerX, 0, zc)] }
   const length = spec?.length ?? handleLimits.defaultLength
   if (type === "vertical") {
-    const x = meetX + into * edge
-    return {
-      type: "vertical",
-      length,
-      a: z0(x, 0, zc - length / 2),
-      b: z0(x, 0, zc + length / 2),
-      gripA: z0(x, style.handleDepthMm, zc - length / 2),
-      gripB: z0(x, style.handleDepthMm, zc + length / 2),
-    }
+    const a = z0(centerX, 0, zc - length / 2)
+    const b = z0(centerX, 0, zc + length / 2)
+    return { type, length, a, b, gripA: { ...a, y: style.handleDepthMm }, gripB: { ...b, y: style.handleDepthMm } }
   }
-  const xOuter = meetX + into * edge
-  const xInner = xOuter + into * length
+  const a = z0(centerX - length / 2, 0, zc)
+  const b = z0(centerX + length / 2, 0, zc)
   const y = style.handleDepthMm
-  return {
-    type: "horizontal",
-    length,
-    a: z0(Math.min(xOuter, xInner), 0, zc),
-    b: z0(Math.max(xOuter, xInner), 0, zc),
-    gripA: z0(Math.min(xOuter, xInner), y, zc),
-    gripB: z0(Math.max(xOuter, xInner), y, zc),
-  }
+  return { type: "horizontal", length, a, b, gripA: { ...a, y }, gripB: { ...b, y } }
 }
 
 function paneMid(pane: Pane): V3 {
@@ -650,11 +638,9 @@ function slideBar(door: Pane, fixed: Pane | undefined, edge: number, z: number, 
     return { a: z0(center.x, center.y, z - length / 2), b: z0(center.x, center.y, z + length / 2) }
   }
   if (door.role === "return") {
-    const dir = Math.abs(center.y - door.a.y) < Math.abs(center.y - door.b.y) ? 1 : -1
-    return { a: z0(center.x, center.y, z), b: z0(center.x, center.y + dir * length, z) }
+    return { a: z0(center.x, center.y - length / 2, z), b: z0(center.x, center.y + length / 2, z) }
   }
-  const dir = Math.abs(center.x - door.a.x) < Math.abs(center.x - door.b.x) ? 1 : -1
-  return { a: z0(center.x, center.y, z), b: z0(center.x + dir * length, center.y, z) }
+  return { a: z0(center.x - length / 2, center.y, z), b: z0(center.x + length / 2, center.y, z) }
 }
 
 function railFrame(h: number): { y: number; bottom: number; top: number } {

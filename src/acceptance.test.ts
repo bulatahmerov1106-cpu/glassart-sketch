@@ -39,8 +39,9 @@ test("AC-02 геометрия эталона №1 совпадает с чер�
   assert.deepEqual(model.hinges.map((p) => [p.x, p.y, p.z]), [[0, 0, 300], [0, 0, 1750]])
   assert.equal(model.handle?.type, "horizontal")
   if (model.handle?.type === "horizontal") {
-    assert.ok(Math.abs(model.handle.a.x - 90) <= 1)
-    assert.ok(Math.abs(model.handle.b.x - 560) <= 1)
+    const center = (model.handle.a.x + model.handle.b.x) / 2
+    assert.ok(Math.abs(center - 560) <= 1)
+    assert.ok(Math.abs(model.handle.b.x - model.handle.a.x - 470) <= 1)
     assert.ok(Math.abs(model.handle.a.z - 1025) <= 1)
   }
   const connectors = model.fittings.filter((item) => item.size === 2.7).map((item) => [item.at.x, item.at.y, item.at.z])
@@ -66,8 +67,9 @@ test("AC-04…07 петли слева у угла, скоба 470 в 40 мм о
   assert.ok(model.hinges.every((hinge) => hinge.x === 0))
   assert.equal(model.hinges.length, 2)
   if (model.handle && model.handle.type !== "knob") {
-    assert.equal(model.handle.b.x, 560)
-    assert.equal(600 - model.handle.b.x, 40)
+    const center = (model.handle.a.x + model.handle.b.x) / 2
+    assert.equal(center, 560)
+    assert.equal(600 - center, 40)
     assert.equal(model.handle.length, 470)
   }
   assert.ok(model.bars.every((bar) => bar.a.z === 2100 && bar.b.z === 2100))
@@ -99,7 +101,7 @@ test("AC-09 двери 400 и 1100 строятся, 0 — E-POS, скоба 199
   tight.front.panels = [{ kind: "door", width: 500, swing: { hinge_edge: "left", direction: "out", angle: 90 } }, { kind: "fixed", width: 370 }]
   tight.handle = { type: "horizontal", length: 470, edge_offset: 40, center_height: 1025 }
   assert.equal(validate(tight).length, 0)
-  assert.ok(warnings(tight).some((note) => note.includes("не помещается")))
+  assert.ok(warnings(tight).some((note) => note.includes("выходит за стекло")))
   for (const length of [199, 501]) {
     const sketch = structuredClone(exampleL970)
     sketch.handle = { ...sketch.handle!, length }
@@ -155,8 +157,9 @@ test("AC-13 зеркальная Г 1200×900", () => {
   assert.ok(model.hinges.every((hinge) => hinge.x === 1200))
   assert.equal(model.hinges.length, 2)
   if (model.handle && model.handle.type !== "knob") {
-    assert.ok(model.handle.a.x > 600)
-    assert.ok(model.handle.a.x - 600 === 40)
+    const center = (model.handle.a.x + model.handle.b.x) / 2
+    assert.ok(center > 600)
+    assert.equal(center - 600, 40)
   }
   const centers = model.fittings.filter((item) => item.size === 2.7).map((item) => [item.at.x, item.at.y])
   assert.ok(centers.some((p) => p[0] === 300 && p[1] === 0))
@@ -387,12 +390,22 @@ test("ручка раздвижной у ведущего края, не по ц
   const bar = resolve(barred)
   assert.equal(bar.handle?.type, "horizontal")
   if (bar.handle?.type === "horizontal") {
-    const near = Math.max(bar.handle.a.x, bar.handle.b.x)
-    assert.ok(Math.abs(near - (rightDoor.b.x - 60)) < 1)
-    assert.ok(bar.handle.a.z === 1000)
-    assert.ok(Math.min(bar.handle.a.x, bar.handle.b.x) > rightDoor.a.x)
+    const center = (bar.handle.a.x + bar.handle.b.x) / 2
+    assert.ok(Math.abs(center - (rightDoor.b.x - 60)) < 1)
+    assert.equal(bar.handle.a.z, 1000)
+    assert.ok(Math.abs(Math.abs(bar.handle.b.x - bar.handle.a.x) - 300) < 1)
   }
+  assert.ok(warnings(barred).some((note) => note.includes("выходит за стекло")))
+  const overlap = structuredClone(exampleSlideSide)
+  overlap.handle = { type: "knob", edge_offset: 620, center_height: 1000 }
+  assert.ok(warnings(overlap).some((note) => note.includes("нахлёст")))
+  assert.equal(warnings(exampleSlideSide).some((note) => note.startsWith("Ручка")), false)
   assert.equal(texts(renderSheet(exampleSlideSide)).includes("ручка"), false)
+  const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
+  assert.match(ui, /От края двери, мм/)
+  assert.match(ui, /Высота от пола, мм/)
+  assert.match(ui, /Горизонтальная планка/)
+  assert.match(ui, /Вертикальная планка/)
 })
 
 test("центр подписи стекла лежит внутри его полигона", () => {

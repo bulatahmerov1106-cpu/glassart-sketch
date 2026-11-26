@@ -369,26 +369,30 @@ function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: S
 }
 
 function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
-  const handle = sketch.handle ?? { type: "horizontal" as HandleType, length: 470 }
+  const sliding = sketch.layout === "slide_line" || sketch.layout === "corner_slide"
+  const handle = sketch.handle ?? {
+    type: sliding ? "knob" as HandleType : "horizontal",
+    length: handleLimits.defaultLength,
+    edge_offset: sliding ? slideHandle.edgeOffsetMm : handleLimits.edgeOffset,
+    center_height: sliding ? slideHandle.heightMm : handleLimits.centerHeight,
+  }
   const set = (patch: Partial<NonNullable<Sketch["handle"]>>) => onChange({ ...sketch, handle: { ...handle, ...patch } })
+  const edge = handle.edge_offset ?? (sliding ? slideHandle.edgeOffsetMm : handleLimits.edgeOffset)
+  const height = typeof handle.center_height === "number" ? handle.center_height : (sliding ? slideHandle.heightMm : handleLimits.centerHeight)
   return (
     <div className="space-y-4">
-      <Toggle value={handle.type} options={[["knob", "Кнопка"], ["horizontal", "Горизонтальная скоба"], ["vertical", "Вертикальная скоба"]]} onChange={(type) => set({ type: type as HandleType, length: handle.length ?? handleLimits.defaultLength })} />
+      <Field label="Тип">
+        <Toggle value={handle.type} options={[["knob", "Кнопка"], ["horizontal", "Горизонтальная планка"], ["vertical", "Вертикальная планка"]]} onChange={(type) => set({ type: type as HandleType, length: handle.length ?? handleLimits.defaultLength })} />
+      </Field>
       {handle.type !== "knob" && (
-        <Field label={`Длина скобы: ${handle.length ?? handleLimits.defaultLength} мм`}>
+        <Field label={`Длина планки, ${handleLimits.min}–${handleLimits.max} мм`}>
           <Slider min={handleLimits.min} max={handleLimits.max} step={10} value={[handle.length ?? handleLimits.defaultLength]} onValueChange={(value) => set({ length: Array.isArray(value) ? value[0] : value })} />
           <Input className="h-10" type="number" min={handleLimits.min} max={handleLimits.max} value={handle.length ?? ""} onChange={(event) => set({ length: Number(event.target.value) })} />
         </Field>
       )}
-      {sketch.layout === "L" && handle.type !== "knob" && (
-        <MmField label="Отступ от притвора, на лист не выносится" value={handle.edge_offset ?? handleLimits.edgeOffset} onChange={(edge_offset) => set({ edge_offset })} />
-      )}
-      {(sketch.layout === "slide_line" || sketch.layout === "corner_slide") && (
-        <>
-          <MmField label="От ведущего края до центра ручки" value={handle.edge_offset ?? slideHandle.edgeOffsetMm} onChange={(edge_offset) => set({ edge_offset })} />
-          <MmField label="От низа стекла до центра ручки" value={typeof handle.center_height === "number" ? handle.center_height : slideHandle.heightMm} onChange={(center_height) => set({ center_height })} />
-        </>
-      )}
+      <MmField label="От края двери, мм" value={edge} onChange={(edge_offset) => set({ edge_offset })} />
+      <MmField label="Высота от пола, мм" value={height} onChange={(center_height) => set({ center_height })} />
+      <p className="text-sm text-[#6d665c]">Для планки отсчёт идёт по центру. У раздвижной край — ведущий, напротив нахлёста. У распашной — край притвора.</p>
     </div>
   )
 }

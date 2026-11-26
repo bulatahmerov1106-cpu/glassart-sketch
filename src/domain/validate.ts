@@ -1,5 +1,5 @@
 import { handleLimits } from "@/config"
-import { cornerSideGlass, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall, type V3 } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
 export type IssueCode = "E-REQ" | "E-POS" | "E-RANGE" | "E-CFG"
@@ -98,13 +98,9 @@ export function warnings(sketch: Sketch): string[] {
   if (sketch.layout === "L") {
     for (const door of sketch.front.panels.filter((p) => p.kind === "door")) {
       if (door.width > 1000 || sketch.height > 2200) notes.push("Необычно большая дверь. Эскиз всё равно строится.")
-      const length = sketch.handle?.length ?? 0
-      const edge = sketch.handle?.edge_offset ?? handleLimits.edgeOffset
-      if (sketch.handle && sketch.handle.type !== "knob" && length + edge > door.width) {
-        notes.push("Скоба не помещается на полотно. Длина в допуске, это предупреждение.")
-      }
     }
   }
+  notes.push(...handleFitWarnings(sketch))
   if (sketch.layout === "slide_line") {
     const overall = slidingOverall(sketch) ?? 0
     if (overall > 0 && (overall < 1100 || overall > 2000)) {
@@ -119,4 +115,49 @@ export function warnings(sketch: Sketch): string[] {
     notes.push(`Фронт: глухая ${front.fixed} мм, дверь ${front.door} мм. Бок: глухая ${side.fixed} мм, дверь ${side.door} мм.`)
   }
   return notes
+}
+
+function handleFitWarnings(sketch: Sketch): string[] {
+  if (!sketch.handle || sketch.layout === "walkin") return []
+  const model = resolve(sketch)
+  if (!model.handle) return []
+  const doors = model.panes.filter((pane) => pane.kind === "door" || pane.kind === "sliding")
+  if (!doors.length) return []
+  const pieces = handlePieces(model.handle, model.grips)
+  const notes = new Set<string>()
+  for (const piece of pieces) {
+    const door = doors.reduce((best, pane) => {
+      const mid = { x: (piece.a.x + piece.b.x) / 2, y: (piece.a.y + piece.b.y) / 2 }
+      const here = Math.hypot(mid.x - (pane.a.x + pane.b.x) / 2, mid.y - (pane.a.y + pane.b.y) / 2)
+      const prev = Math.hypot(mid.x - (best.a.x + best.b.x) / 2, mid.y - (best.a.y + best.b.y) / 2)
+      return here < prev ? pane : best
+    })
+    const along = door.role === "return" ? "y" : "x"
+    const doorMin = Math.min(door.a[along], door.b[along])
+    const doorMax = Math.max(door.a[along], door.b[along])
+    const pieceMin = Math.min(piece.a[along], piece.b[along])
+    const pieceMax = Math.max(piece.a[along], piece.b[along])
+    const zMin = Math.min(piece.a.z, piece.b.z)
+    const zMax = Math.max(piece.a.z, piece.b.z)
+    if (pieceMin < doorMin - 0.5 || pieceMax > doorMax + 0.5 || zMin < -0.5 || zMax > sketch.height + 0.5) {
+      notes.add("Ручка выходит за стекло. Увеличьте отступ от края или укоротите планку.")
+    }
+    const fixed = model.panes.find((pane) => pane.kind === "fixed" && pane.role === door.role)
+    if (fixed && door.kind === "sliding") {
+      const overlapMin = Math.max(doorMin, Math.min(fixed.a[along], fixed.b[along]))
+      const overlapMax = Math.min(doorMax, Math.max(fixed.a[along], fixed.b[along]))
+      if (overlapMax - overlapMin > 1 && pieceMax > overlapMin + 0.5 && pieceMin < overlapMax - 0.5) {
+        notes.add("Ручка попадает в зону нахлёста. Сдвиньте её к ведущему краю.")
+      }
+    }
+  }
+  return [...notes]
+}
+
+function handlePieces(
+  handle: NonNullable<ReturnType<typeof resolve>["handle"]>,
+  grips: { a: V3; b: V3 }[],
+): { a: V3; b: V3 }[] {
+  if (handle.type === "knob") return handle.at.map((at) => ({ a: at, b: at }))
+  return grips.length ? grips : [{ a: handle.a, b: handle.b }]
 }
