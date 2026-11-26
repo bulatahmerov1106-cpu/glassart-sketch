@@ -2,252 +2,267 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { projection, sheet } from "./config"
-import { examples } from "./domain/examples"
-import { hingeCount } from "./domain/hinges"
-import { STEPS } from "./domain/text"
-import type { BarAngle, Sketch } from "./domain/types"
-import { validate } from "./domain/validate"
-import { barSegments, framesOf } from "./draw/frames"
+import {
+  exampleL970,
+  exampleLMirror,
+  exampleSlideCenter,
+  exampleSlideSide,
+  exampleSlideTwo,
+  exampleWalk,
+} from "./domain/examples"
+import { autoHingeCount } from "./domain/hinges"
+import { resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
+import { STEPS } from "./domain/steps"
+import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
-import { project } from "./draw/project"
 import { renderSheet } from "./draw/svg"
-import { dot3, len3 } from "./draw/vec"
 
-const forbidden = ["цена", "руб", "инн", "ооо", "реквизит", "спецификация", "зазор", "допуск", "гласс арт"]
-
-test("AC-01 статическая сборка без сервера и базы", () => {
-  const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8")
-  assert.match(config, /output:\s*"export"/)
-  const pkg = readFileSync(new URL("../package.json", import.meta.url), "utf8")
-  assert.doesNotMatch(pkg, /prisma|mongodb|postgres|sqlite/i)
-})
-
-test("AC-02 интерфейс на русском, восемь шагов по порядку", () => {
-  assert.deepEqual(
-    STEPS.map((step) => step.title),
-    ["Форма", "Размеры", "Двери и глухие", "Открывание", "Фурнитура", "Ручка", "Стекло", "Предпросмотр"],
-  )
-  const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
-  assert.match(ui, /Скопировать картинку/)
-  assert.match(ui, /Скачать PNG/)
-  assert.match(ui, /Скачать PDF A4/)
-  assert.doesNotMatch(ui, /Welcome|Lorem|Submit|Dashboard/)
-})
-
-test("AC-03 в объёме v1 три формы", () => {
-  const forms = new Set(examples.map((example) => example.sketch.form))
-  assert.ok(forms.has("corner-swing"))
-  assert.ok(forms.has("inline-sliding"))
-  assert.ok(forms.has("walk-in"))
-})
-
-test("AC-04 раздвижная: 1 и 2 створки, сбоку и по центру", () => {
-  const sliding = examples.filter((example) => example.sketch.form === "inline-sliding").map((example) => example.sketch.sliding)
-  assert.ok(sliding.some((item) => item.movingCount === 1 && item.position === "side"))
-  assert.ok(sliding.some((item) => item.movingCount === 1 && item.position === "centre"))
-  assert.ok(sliding.some((item) => item.movingCount === 2 && item.position === "centre"))
-  const sideTwo = structuredClone(examples[1].sketch)
-  sideTwo.sliding.movingCount = 2
-  sideTwo.sliding.position = "side"
-  sideTwo.sliding.panels = []
-  const svg = renderSheet(sideTwo)
-  assert.equal(count(svg, 'data-role="door"'), 2)
-})
-
-test("AC-05 кабинетная проекция K=0.5 под 45°", () => {
-  assert.equal(projection.k, 0.5)
-  assert.equal(projection.angleDeg, 45)
-  const origin = { x: 0, y: 0 }
-  const start = project({ x: 0, y: 0, z: 0 }, origin, 1)
-  const end = project({ x: 0, y: 0, z: 1000 }, origin, 1)
-  const dx = end.x - start.x
-  const dy = end.y - start.y
-  assert.ok(Math.abs(Math.hypot(dx, dy) - 500) < 1e-6)
-  assert.ok(dx < 0 && dy < 0)
-  assert.ok(Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-6)
-})
-
-test("AC-06 размерные линии несут истинные миллиметры", () => {
-  const svg = renderSheet(examples[0].sketch)
-  assert.equal(count(svg, 'data-value="970"'), 2)
-  assert.ok(svg.includes('data-value="2050"'))
-  assert.match(svg, />970</)
-  assert.match(svg, />2050</)
-  const walk = renderSheet(examples[4].sketch)
-  assert.ok(walk.includes('data-value="620"'))
-  assert.ok(walk.includes('data-value="2085"'))
-})
-
-test("AC-07 число петель по правилам из config", () => {
-  assert.equal(hingeCount(2050, 970), 3)
-  assert.equal(hingeCount(2000, 700), 2)
-  assert.equal(hingeCount(2500, 1200), 4)
-  const svg = renderSheet(examples[0].sketch)
-  assert.equal(count(svg, 'data-part="hinge"'), 3)
-  const narrow = structuredClone(examples[0].sketch)
-  narrow.widthMm = 700
-  narrow.depthMm = 700
-  assert.equal(count(renderSheet(narrow), 'data-part="hinge"'), 2)
-})
-
-test("AC-08 штанга 90° перпендикулярна стеклу и идёт к стене", () => {
-  const sketch = walk(90)
-  const [bar] = barSegments(framesOf(sketch), sketch.heightMm)
-  assert.equal(bar.angle, 90)
-  assert.ok(Math.abs(dot3(bar.dir, { x: 1, y: 0, z: 0 })) < 1e-6)
-  assert.ok(Math.abs(bar.to.x - 620) < 1e-6)
-  assert.ok(Math.abs(bar.to.z - sketch.walkIn.barLengthMm) < 1e-6)
-  const svg = renderSheet(sketch)
-  assert.match(svg, /data-part="bar" data-angle="90"/)
-  assert.match(svg, /data-part="bar-wall"/)
-})
-
-test("AC-09 штанга 45° идёт по диагонали к боковой стене", () => {
-  const sketch = walk(45)
-  const [bar] = barSegments(framesOf(sketch), sketch.heightMm)
-  const axis = { x: 1, y: 0, z: 0 }
-  const normal = { x: 0, y: 0, z: 1 }
-  assert.ok(Math.abs(dot3(bar.dir, axis) + Math.SQRT1_2) < 1e-6)
-  assert.ok(Math.abs(dot3(bar.dir, normal) - Math.SQRT1_2) < 1e-6)
-  assert.ok(Math.abs(bar.to.x) < 1e-6)
-  assert.ok(Math.abs(bar.to.z - 620) < 1e-6)
-})
-
-test("AC-10 штанга 180° лежит вдоль верхней кромки", () => {
-  const sketch = walk(180)
-  const [bar] = barSegments(framesOf(sketch), sketch.heightMm)
-  assert.ok(Math.abs(Math.abs(dot3(bar.dir, { x: 1, y: 0, z: 0 })) - 1) < 1e-6)
-  assert.ok(Math.abs(bar.from.z) < 1e-6 && Math.abs(bar.to.z) < 1e-6)
-  assert.ok(Math.abs(bar.from.y - bar.to.y) < 1e-6)
-  assert.ok(Math.abs(len3({ x: bar.to.x - bar.from.x, y: 0, z: 0 }) - 620) < 1e-6)
-})
-
-test("AC-11 у раздвижной есть верхняя направляющая и нижний П-профиль", () => {
-  for (const example of examples.filter((item) => item.sketch.form === "inline-sliding")) {
-    const svg = renderSheet(example.sketch)
-    assert.ok(svg.includes('data-part="track"'), example.id)
-    assert.ok(svg.includes('data-part="u-profile"'), example.id)
-    assert.equal(count(svg, 'data-part="hinge"'), 0)
-  }
-  const corner = renderSheet(examples[0].sketch)
-  assert.equal(count(corner, 'data-part="track"'), 0)
-  assert.equal(count(corner, 'data-part="u-profile"'), 0)
-})
-
-test("AC-12 ручка: типы и длина только 200–500 мм", () => {
-  const bad = structuredClone(examples[0].sketch)
-  bad.handle = { type: "bar", lengthMm: 100 }
-  assert.ok(validate(bad).some((error) => error.includes("200")))
-  bad.handle.lengthMm = 600
-  assert.ok(validate(bad).some((error) => error.includes("500")))
-  bad.handle.lengthMm = 400
-  assert.equal(validate(bad).length, 0)
-  const svg = renderSheet(examples[0].sketch)
-  assert.match(svg, /data-part="handle" data-type="bar" data-length="400"/)
-  const knob = structuredClone(examples[1].sketch)
-  assert.match(renderSheet(knob), /data-type="knob"/)
-})
-
-test("AC-13 пять примеров рисуются и содержат свои размеры", () => {
-  assert.equal(examples.length, 5)
-  const expectSize: Record<string, string[]> = {
-    "g90-970": ["970", "2050"],
-    "slide-1-side": ["1400", "2000"],
-    "slide-2-centre": ["1700", "2000"],
-    "slide-1-centre": ["1500", "2100"],
-    "walkin-620": ["620", "2085"],
-  }
-  for (const example of examples) {
-    const errors = validate(example.sketch)
-    assert.deepEqual(errors, [], example.id)
-    const svg = renderSheet(example.sketch)
-    assert.ok(svg.includes('data-part="sheet"'), example.id)
-    for (const token of expectSize[example.id]) assert.ok(svg.includes(token), `${example.id} ${token}`)
-  }
-})
-
-test("AC-14 пример 970×970 — Г-образная распашная высотой 2050", () => {
-  const sketch = examples[0].sketch
-  assert.equal(sketch.id, "g90-970")
-  assert.equal(sketch.form, "corner-swing")
-  assert.equal(sketch.widthMm, 970)
-  assert.equal(sketch.depthMm, 970)
-  assert.equal(sketch.heightMm, 2050)
-  assert.equal(sketch.corner.front.role, "door")
-  assert.equal(sketch.corner.side.role, "fixed")
-  const svg = renderSheet(sketch)
-  assert.match(svg, /Г-образная распашная/)
-  assert.match(svg, /970 × 970 × 2050/)
-})
-
-test("AC-15 лист — книжный A4", () => {
-  const svg = renderSheet(examples[0].sketch)
+test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", () => {
+  const svg = renderSheet(exampleL970)
   assert.match(svg, /viewBox="0 0 210 297"/)
-  assert.equal(sheet.widthMm, 210)
-  assert.equal(sheet.heightMm, 297)
+  assert.match(svg, /Liberation Sans/)
+  assert.equal(pngPixelSize(300).width, 2480)
+  assert.equal(pngPixelSize(300).height, 3508)
   const page = pdfPageMm()
   assert.equal(page.format, "a4")
   assert.equal(page.orientation, "portrait")
   assert.equal(page.width, 210)
   assert.equal(page.height, 297)
-})
-
-test("AC-16 PNG 300 dpi и PDF на страницу A4", () => {
   assert.equal(sheet.dpi, 300)
-  const pixels = pngPixelSize(300)
-  assert.equal(pixels.width, 2480)
-  assert.equal(pixels.height, 3508)
-  const source = readFileSync(new URL("./draw/export.ts", import.meta.url), "utf8")
-  assert.match(source, /format: page\.format/)
-  assert.match(source, /page\.width, page\.height/)
+  const exporter = readFileSync(new URL("./draw/export.ts", import.meta.url), "utf8")
+  assert.match(exporter, /pdf\.svg\(/)
 })
 
-test("AC-17 на листе нет реквизитов компании", () => {
-  for (const example of examples) {
-    const svg = renderSheet(example.sketch).toLowerCase()
-    assert.doesNotMatch(svg, /гласс арт|инн|ооо|реквизит|адрес|телефон/)
+test("AC-02 геометрия эталона №1 совпадает с чертежом 970 ±1 мм", () => {
+  const model = resolve(exampleL970)
+  assert.deepEqual(model.hinges.map((p) => [p.x, p.y, p.z]), [[0, 0, 300], [0, 0, 1750]])
+  assert.equal(model.handle?.type, "horizontal")
+  if (model.handle?.type === "horizontal") {
+    assert.ok(Math.abs(model.handle.a.x - 90) <= 1)
+    assert.ok(Math.abs(model.handle.b.x - 560) <= 1)
+    assert.ok(Math.abs(model.handle.a.z - 1025) <= 1)
+  }
+  const connectors = model.fittings.filter((item) => item.size === 2.7).map((item) => [item.at.x, item.at.y, item.at.z])
+  assert.deepEqual(connectors, [[785, 0, 2100], [0, 485, 2100]])
+  const ends = model.bars.flatMap((bar) => [bar.a, bar.b]).map((p) => [p.x, p.y, p.z])
+  assert.ok(ends.some((p) => near(p, [970, 0, 2100])))
+  assert.ok(ends.some((p) => near(p, [0, 0, 2100])))
+  assert.ok(ends.some((p) => near(p, [0, 970, 2100])))
+})
+
+test("AC-03 на листе №1 нужные размеры и подписи, без реквизитов и «40»", () => {
+  const words = texts(renderSheet(exampleL970))
+  for (const token of ["600", "370", "970", "2050", "470", "дверь 600", "глухая 370", "глухая 970", "штанга", "коннектор", "наружу"]) {
+    assert.ok(words.some((word) => word.includes(token)), token)
+  }
+  assert.ok(words.filter((word) => word === "970").length >= 2)
+  assert.equal(words.includes("40"), false)
+  assert.ok(!words.some((word) => /2\/0|реквизит|инн|ооо|адрес|телефон/i.test(word)))
+})
+
+test("AC-04…07 петли слева у угла, скоба 470 в 40 мм от притвора, штанга 180°, коннекторы не у двери", () => {
+  const model = resolve(exampleL970)
+  assert.ok(model.hinges.every((hinge) => hinge.x === 0))
+  assert.equal(model.hinges.length, 2)
+  if (model.handle && model.handle.type !== "knob") {
+    assert.equal(model.handle.b.x, 560)
+    assert.equal(600 - model.handle.b.x, 40)
+    assert.equal(model.handle.length, 470)
+  }
+  assert.ok(model.bars.every((bar) => bar.a.z === 2100 && bar.b.z === 2100))
+  const onDoor = model.fittings.filter((item) => item.size === 2.7 && item.at.y === 0 && item.at.x > 0 && item.at.x < 600)
+  assert.equal(onDoor.length, 0)
+})
+
+test("AC-08 автопетли и ручные 4", () => {
+  assert.equal(autoHingeCount(600, 2050), 2)
+  assert.equal(autoHingeCount(700, 2000), 3)
+  assert.equal(autoHingeCount(600, 2200), 3)
+  assert.equal(autoHingeCount(700, 2200), 3)
+  const manual = structuredClone(exampleL970)
+  manual.hinges_count = 4
+  manual.height = 2050
+  assert.equal(resolve(manual).hinges.length, 4)
+})
+
+test("AC-09 двери 400 и 1100 строятся, 0 — E-POS, скоба 199/501 — E-RANGE, 200 и 500 допустимы", () => {
+  for (const width of [400, 1100]) {
+    const sketch = structuredClone(exampleL970)
+    sketch.front.panels[0].width = width
+    assert.equal(validate(sketch).length, 0)
+  }
+  const zero = structuredClone(exampleL970)
+  zero.front.panels[0].width = 0
+  assert.ok(validate(zero).some((issue) => issue.code === "E-POS"))
+  const tight = structuredClone(exampleL970)
+  tight.front.panels = [{ kind: "door", width: 500, swing: { hinge_edge: "left", direction: "out", angle: 90 } }, { kind: "fixed", width: 370 }]
+  tight.handle = { type: "horizontal", length: 470, edge_offset: 40, center_height: 1025 }
+  assert.equal(validate(tight).length, 0)
+  assert.ok(warnings(tight).some((note) => note.includes("не помещается")))
+  for (const length of [199, 501]) {
+    const sketch = structuredClone(exampleL970)
+    sketch.handle = { ...sketch.handle!, length }
+    assert.ok(validate(sketch).some((issue) => issue.code === "E-RANGE"))
+  }
+  for (const length of [200, 500]) {
+    const sketch = structuredClone(exampleL970)
+    sketch.handle = { ...sketch.handle!, length }
+    assert.equal(validate(sketch).some((issue) => issue.code === "E-RANGE"), false)
   }
 })
 
-test("AC-18 на листе нет цены", () => {
-  for (const example of examples) {
-    const svg = renderSheet(example.sketch).toLowerCase()
-    assert.doesNotMatch(svg, /цена|руб|скидк|итого/)
+test("AC-10 проекция K=0,5 под 45°, глубина подписана целиком", () => {
+  assert.equal(projection.k, 0.5)
+  assert.equal(projection.angleDeg, 45)
+  const words = texts(renderSheet(exampleL970))
+  assert.ok(words.includes("970"))
+  assert.equal(words.includes("485"), false)
+})
+
+test("AC-11 без штанги её нет; 45° — диагональ, L=D/cos45, коннектор у свободного края, профиль", () => {
+  const none = structuredClone(exampleL970)
+  none.bar = { mode: "none" }
+  assert.equal(resolve(none).bars.length, 0)
+  const angled = structuredClone(exampleWalk)
+  angled.bar = { mode: "wall_45", wall_distance: 620, profile: "round_d19", from: "free_top_corner" }
+  const model = resolve(angled)
+  const bar = model.bars[0]
+  const length = Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y, bar.b.z - bar.a.z)
+  assert.ok(Math.abs(length - 620 * Math.SQRT2) < 1)
+  assert.ok(Math.abs(bar.a.x - 620) < 1 && Math.abs(bar.a.z - 2085) < 1)
+  assert.ok(model.profile)
+  const svg = renderSheet(angled)
+  assert.match(svg, /data-part="profile"/)
+  assert.match(svg, /data-part="fitting"/)
+})
+
+test("AC-12 мастер из 8 шагов и три кнопки", () => {
+  assert.deepEqual(STEPS.map((step) => step.title), [
+    "Форма", "Размеры", "Двери и глухие", "Открывание", "Фурнитура", "Ручка", "Стекло", "Предпросмотр",
+  ])
+  const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
+  assert.match(ui, /Скопировать картинку/)
+  assert.match(ui, /Скачать PNG/)
+  assert.match(ui, /Скачать PDF A4/)
+  assert.match(ui, /moving_count/)
+  assert.match(ui, /horizontal/)
+})
+
+test("AC-13 зеркальная Г 1200×900", () => {
+  const model = resolve(exampleLMirror)
+  assert.equal(model.depthSign, 1)
+  assert.ok(model.hinges.every((hinge) => hinge.x === 1200))
+  assert.equal(model.hinges.length, 2)
+  if (model.handle && model.handle.type !== "knob") {
+    assert.ok(model.handle.a.x > 600)
+    assert.ok(model.handle.a.x - 600 === 40)
+  }
+  const centers = model.fittings.filter((item) => item.size === 2.7).map((item) => [item.at.x, item.at.y])
+  assert.ok(centers.some((p) => p[0] === 300 && p[1] === 0))
+  assert.ok(centers.some((p) => p[0] === 1200 && p[1] === 450))
+})
+
+test("AC-14 генерация примеров быстрее 3 с", () => {
+  const started = Date.now()
+  for (const sketch of [exampleL970, exampleLMirror, exampleWalk, exampleSlideSide, exampleSlideCenter, exampleSlideTwo]) {
+    renderSheet(sketch)
+  }
+  assert.ok(Date.now() - started < 3000)
+})
+
+test("AC-15 только 2D, без теней", () => {
+  const svg = renderSheet(exampleL970)
+  assert.doesNotMatch(svg, /feDropShadow|filter=|box-shadow/)
+})
+
+test("AC-16 эталон №3 walk-in 620×2085, штанга 90°", () => {
+  const model = resolve(exampleWalk)
+  const words = texts(renderSheet(exampleWalk))
+  assert.ok(words.includes("620"))
+  assert.ok(words.includes("2085"))
+  assert.ok(model.profile)
+  const connector = model.fittings.find((item) => item.size < 3)
+  assert.ok(connector)
+  assert.ok(Math.abs(connector.at.x - 620) < 1 && Math.abs(connector.at.z - 2085) < 1 && connector.at.y === 0)
+  const bar = model.bars[0]
+  assert.equal(bar.a.x, bar.b.x)
+  assert.ok(Math.abs(bar.b.y - 800) < 1)
+  assert.ok(Math.abs(bar.b.y - bar.a.y - 800) < 1)
+})
+
+test("AC-17 раздвижная, 1 створка сбоку", () => {
+  assert.equal(slidingOverall(exampleSlideSide), 1200)
+  assert.equal(slidingGlassWidth(exampleSlideSide), 640)
+  const svg = renderSheet(exampleSlideSide)
+  const words = texts(svg)
+  assert.ok(words.some((word) => word.includes("640")))
+  assert.ok(words.some((word) => word.includes("1200")))
+  assert.ok(words.some((word) => word.includes("2000")))
+  assert.ok(words.includes("трек"))
+  assert.ok(words.includes("П-профиль"))
+  assert.equal(words.includes("40"), false)
+  assert.ok(!words.some((word) => word.includes("4 см")))
+  assert.match(svg, /data-part="track"/)
+  assert.match(svg, /data-part="u-profile"/)
+  assert.match(svg, /data-part="roller"/)
+  assert.match(svg, /data-type="knob"/)
+  assert.match(svg, /data-part="slide-arrow"/)
+  assert.equal(svg.includes('data-part="hinge"'), false)
+})
+
+test("AC-18 раздвижная, 1 створка по центру", () => {
+  assert.equal(slidingOverall(exampleSlideCenter), 1800)
+  assert.equal(slidingGlassWidth(exampleSlideCenter), 880)
+  const svg = renderSheet(exampleSlideCenter)
+  const words = texts(svg)
+  assert.ok(words.some((word) => word.includes("880")))
+  assert.ok(words.some((word) => word.includes("1800")))
+  assert.equal(words.includes("40"), false)
+  assert.ok(words.includes("449"))
+  assert.ok(words.includes("трек"))
+  assert.ok(words.includes("П-профиль"))
+})
+
+test("AC-19 без нижнего П-профиля низ как на учебной схеме", () => {
+  const sketch = structuredClone(exampleSlideSide)
+  sketch.slide!.bottom_u_profile = false
+  const svg = renderSheet(sketch)
+  assert.equal(svg.includes('data-part="u-profile"'), false)
+  assert.match(svg, /101-А|101-2/)
+})
+
+test("AC-20 две створки по 640, габарит 1200, ручки и стрелки навстречу", () => {
+  const model = resolve(exampleSlideTwo)
+  const sliding = model.panes.filter((pane) => pane.kind === "sliding")
+  assert.equal(sliding.length, 2)
+  assert.ok(sliding.every((pane) => pane.width === 640))
+  assert.equal(slidingOverall(exampleSlideTwo), 1200)
+  assert.equal(model.slideArrows.length, 2)
+  assert.ok(model.handle && model.handle.type === "knob" && model.handle.at.length === 2)
+  const left = model.slideArrows[0]
+  const right = model.slideArrows[1]
+  assert.ok(left.b.x > left.a.x)
+  assert.ok(right.b.x < right.a.x)
+})
+
+test("AC-21 скоба 200–500 строится, вне диапазона нет", () => {
+  for (const type of ["horizontal", "vertical"] as const) {
+    const sketch = structuredClone(exampleSlideSide)
+    sketch.handle = { type, length: 300, center_height: "mid" }
+    assert.equal(validate(sketch).length, 0)
+    assert.match(renderSheet(sketch), /data-part="handle"/)
+  }
+  for (const length of [199, 501]) {
+    const sketch = structuredClone(exampleL970)
+    sketch.handle = { type: "horizontal", length, edge_offset: 40, center_height: 1025 }
+    assert.ok(validate(sketch).some((issue) => issue.code === "E-RANGE"))
   }
 })
 
-test("AC-19 на листе нет таблицы спецификации", () => {
-  for (const example of examples) {
-    const svg = renderSheet(example.sketch).toLowerCase()
-    assert.doesNotMatch(svg, /<table|спецификац/)
-  }
-})
-
-test("AC-20 на листе нет зазоров и допусков", () => {
-  for (const example of examples) {
-    const svg = renderSheet(example.sketch).toLowerCase()
-    for (const word of forbidden) assert.equal(svg.includes(word), false, word)
-  }
-})
-
-test("AC-21 настраиваемые величины лежат в config.ts", () => {
-  const source = readFileSync(new URL("./config.ts", import.meta.url), "utf8")
-  assert.match(source, /k:\s*0\.5/)
-  assert.match(source, /angleDeg:\s*45/)
-  assert.match(source, /hingeRules/)
-  assert.match(source, /handleLengthMm:\s*\{\s*min:\s*200,\s*max:\s*500\s*\}/)
-  assert.match(source, /dpi:\s*300/)
-  const drawer = readFileSync(new URL("./draw/svg.ts", import.meta.url), "utf8")
-  assert.match(drawer, /from "@\/config"/)
-  assert.doesNotMatch(drawer, /const k = 0\.5/)
-})
-
-function count(svg: string, token: string): number {
-  return svg.split(token).length - 1
+function texts(svg: string): string[] {
+  return [...svg.matchAll(/>([^<]+)</g)].map((match) => match[1].trim()).filter(Boolean)
 }
 
-function walk(angle: BarAngle): Sketch {
-  const sketch = structuredClone(examples.find((example) => example.id === "walkin-620")!.sketch)
-  sketch.walkIn.barAngle = angle
-  return sketch
+function near(actual: number[], expected: number[]): boolean {
+  return actual.every((value, index) => Math.abs(value - expected[index]) <= 1)
 }

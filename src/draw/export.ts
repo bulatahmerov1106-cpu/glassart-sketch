@@ -4,10 +4,8 @@ import { pdfPageMm, pngPixelSize } from "@/draw/paper"
 const fontBase = process.env.NEXT_PUBLIC_BASE_PATH || ""
 
 const faces = [
-  { url: `${fontBase}/fonts/manrope-latin-500-normal.woff2`, weight: 500, range: "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD" },
-  { url: `${fontBase}/fonts/manrope-cyrillic-500-normal.woff2`, weight: 500, range: "U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116" },
-  { url: `${fontBase}/fonts/manrope-latin-700-normal.woff2`, weight: 700, range: "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD" },
-  { url: `${fontBase}/fonts/manrope-cyrillic-700-normal.woff2`, weight: 700, range: "U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116" },
+  { url: `${fontBase}/fonts/LiberationSans-Regular.ttf`, weight: 400 },
+  { url: `${fontBase}/fonts/LiberationSans-Bold.ttf`, weight: 700 },
 ]
 
 let fontCssPromise: Promise<string> | null = null
@@ -22,14 +20,14 @@ async function fontCss(): Promise<string> {
       let binary = ""
       for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
       const b64 = btoa(binary)
-      return `@font-face{font-family:'Manrope';font-style:normal;font-weight:${face.weight};src:url(data:font/woff2;base64,${b64}) format('woff2');unicode-range:${face.range};}`
+      return `@font-face{font-family:'Liberation Sans';font-style:normal;font-weight:${face.weight};src:url(data:font/ttf;base64,${b64}) format('truetype');}`
     })).then((rules) => rules.join(""))
   }
   return fontCssPromise
 }
 
 function svgForRaster(svg: string, css: string, width: number, height: number): string {
-  const style = `<style>${css} text{font-family:Manrope, Arial, sans-serif;}</style>`
+  const style = `<style>${css} text{font-family:'Liberation Sans', Arial, sans-serif;}</style>`
   return svg
     .replace("width=\"100%\"", `width="${width}"`)
     .replace("height=\"100%\"", `height="${height}"`)
@@ -82,12 +80,18 @@ export async function downloadPng(svg: string, filename: string): Promise<void> 
 }
 
 export async function downloadPdf(svg: string, filename: string): Promise<void> {
-  const blob = await svgToPngBlob(svg, sheet.dpi)
-  const dataUrl = await blobToDataUrl(blob)
+  const marked = svgForRaster(svg, await fontCss(), sheet.widthMm, sheet.heightMm)
   const { jsPDF } = await import("jspdf")
+  await import("svg2pdf.js")
   const page = pdfPageMm()
   const pdf = new jsPDF({ orientation: page.orientation, unit: "mm", format: page.format })
-  pdf.addImage(dataUrl, "PNG", 0, 0, page.width, page.height)
+  const element = new DOMParser().parseFromString(marked, "image/svg+xml").documentElement
+  await pdf.svg(element, {
+    x: 0,
+    y: 0,
+    width: page.width,
+    height: page.height,
+  })
   pdf.save(filename)
 }
 
@@ -98,13 +102,4 @@ function saveBlob(blob: Blob, filename: string) {
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error("Не удалось прочитать PNG."))
-    reader.readAsDataURL(blob)
-  })
 }

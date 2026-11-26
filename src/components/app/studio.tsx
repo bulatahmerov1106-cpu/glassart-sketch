@@ -1,22 +1,21 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { finishes, formLabels, glassTints, handleLabels, limits } from "@/config"
+import { glassThicknesses, glassTypes, hardwareColors, handleLimits, slide as slideCfg } from "@/config"
 import { exampleById, examples } from "@/domain/examples"
-import { hingeCount } from "@/domain/hinges"
-import { autoPanels, rescalePanels, setPanelWidth } from "@/domain/panels"
+import { viewName } from "@/domain/filename"
+import { autoHingeCount } from "@/domain/hinges"
 import { parseSketch } from "@/domain/parse"
-import { STEPS } from "@/domain/text"
-import type { Finish, FormId, HandleType, Leaf, Side, Sketch, Swing, Tint } from "@/domain/types"
-import { validate } from "@/domain/validate"
+import { slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import { STEPS } from "@/domain/steps"
+import type { BarMode, HandleType, Layout, Panel, Side, Sketch } from "@/domain/types"
+import { validate, warnings } from "@/domain/validate"
 import { copyPng, downloadPdf, downloadPng } from "@/draw/export"
-import { framesOf } from "@/draw/frames"
 import { renderSheet } from "@/draw/svg"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Slider } from "@/components/ui/slider"
 
 type Busy = "copy" | "png" | "pdf" | null
@@ -30,7 +29,8 @@ export function Studio() {
   const fileRef = useRef<HTMLInputElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const svg = useMemo(() => renderSheet(sketch), [sketch])
-  const errors = useMemo(() => validate(sketch), [sketch])
+  const issues = useMemo(() => validate(sketch), [sketch])
+  const notes = useMemo(() => warnings(sketch), [sketch])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -43,12 +43,6 @@ export function Studio() {
     if (requested >= 1 && requested <= STEPS.length) setStep(requested - 1)
   }, [])
 
-  useEffect(() => {
-    if (step === STEPS.length - 1 && window.innerWidth < 1024) {
-      previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-    }
-  }, [step])
-
   function patch(next: Sketch) {
     setSketch(next)
     setStatus(null)
@@ -58,7 +52,6 @@ export function Studio() {
   async function run(kind: Busy, action: () => Promise<void>, ok: string) {
     setBusy(kind)
     setProblem(null)
-    setStatus(null)
     try {
       await action()
       setStatus(ok)
@@ -69,7 +62,8 @@ export function Studio() {
     }
   }
 
-  const filename = fileBase(sketch)
+  const blocked = issues.length > 0
+  const filename = viewName(sketch)
 
   return (
     <div className="min-h-screen">
@@ -77,7 +71,7 @@ export function Studio() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-between gap-3 px-4 py-5">
           <div>
             <p className="text-xs font-semibold tracking-[0.16em] text-[#1e4f5f] uppercase">Гласс Арт</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#1c1915]">Эскиз душевого ограждения</h1>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight">Эскиз душевого ограждения</h1>
             <p className="mt-1 max-w-xl text-sm text-[#6d665c]">
               Соберите конфигурацию и вставьте лист в смету или договор. На листе нет реквизитов и цены.
             </p>
@@ -85,53 +79,32 @@ export function Studio() {
           <p className="text-sm text-[#6d665c]">Лист А4, книжная ориентация</p>
         </div>
       </header>
-
       <main className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]">
         <section className="space-y-4">
           <ol className="flex flex-wrap gap-1.5">
-            {STEPS.map((item, index) => {
-              const active = index === step
-              const done = index < step
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => setStep(index)}
-                    className={`flex h-9 items-center gap-2 rounded-full border px-3 text-sm whitespace-nowrap ${
-                      active
-                        ? "border-[#1e4f5f] bg-[#1e4f5f] text-[#f6f3ec]"
-                        : done
-                          ? "border-[#c9d5d2] bg-[#e7f0ee] text-[#1e4f5f]"
-                          : "border-border bg-white text-[#6d665c]"
-                    }`}
-                  >
-                    <span className="font-semibold">{index + 1}</span>
-                    {item.title}
-                  </button>
-                </li>
-              )
-            })}
+            {STEPS.map((item, index) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => setStep(index)}
+                  className={`flex h-9 items-center gap-2 rounded-full border px-3 text-sm ${
+                    index === step ? "border-[#1e4f5f] bg-[#1e4f5f] text-[#f6f3ec]" : "border-border bg-white text-[#6d665c]"
+                  }`}
+                >
+                  <span className="font-semibold">{index + 1}</span>
+                  {item.title}
+                </button>
+              </li>
+            ))}
           </ol>
-
           <Card className="shadow-sm">
             <CardHeader>
-              <p className="text-xs font-medium tracking-wide text-[#6d665c] uppercase">
-                Шаг {step + 1} из {STEPS.length}
-              </p>
+              <p className="text-xs font-medium tracking-wide text-[#6d665c] uppercase">Шаг {step + 1} из {STEPS.length}</p>
               <CardTitle className="text-xl">{STEPS[step].title}</CardTitle>
               <p className="text-sm text-[#6d665c]">{STEPS[step].lead}</p>
             </CardHeader>
             <CardContent className="space-y-5">
-              {step === 0 && (
-                <FormStep
-                  form={sketch.form}
-                  onForm={(form) => patch(applyForm(sketch, form))}
-                  onExample={(id) => {
-                    const loaded = exampleById(id)
-                    if (loaded) patch(loaded)
-                  }}
-                />
-              )}
+              {step === 0 && <FormStep sketch={sketch} onChange={patch} />}
               {step === 1 && <SizeStep sketch={sketch} onChange={patch} />}
               {step === 2 && <PanelsStep sketch={sketch} onChange={patch} />}
               {step === 3 && <OpeningStep sketch={sketch} onChange={patch} />}
@@ -139,147 +112,113 @@ export function Studio() {
               {step === 5 && <HandleStep sketch={sketch} onChange={patch} />}
               {step === 6 && <GlassStep sketch={sketch} onChange={patch} />}
               {step === 7 && (
-                <PreviewNotes
-                  onUpload={() => fileRef.current?.click()}
-                  onDownloadJson={() => downloadJson(sketch)}
-                />
+                <div className="space-y-3 text-sm">
+                  <p>Проверьте размеры, открывание и штангу.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" className="h-9 bg-white" onClick={() => downloadJson(sketch)}>Скачать JSON</Button>
+                    <Button type="button" variant="outline" className="h-9 bg-white" onClick={() => fileRef.current?.click()}>Загрузить JSON</Button>
+                  </div>
+                </div>
               )}
-
-              {errors.length > 0 && (
+              {issues.length > 0 && (
                 <ul className="space-y-1 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-                  {errors.map((error) => (
-                    <li key={error}>{error}</li>
-                  ))}
+                  {issues.map((issue) => <li key={issue.message}>{issue.code}: {issue.message}</li>)}
                 </ul>
               )}
-
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <Button type="button" variant="outline" className="h-10 px-4" disabled={step === 0} onClick={() => setStep((s) => s - 1)}>
-                  Назад
-                </Button>
+              {notes.length > 0 && (
+                <ul className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  {notes.map((note) => <li key={note}>{note}</li>)}
+                </ul>
+              )}
+              <div className="flex items-center justify-between gap-3">
+                <Button type="button" variant="outline" className="h-10 px-4" disabled={step === 0} onClick={() => setStep((value) => value - 1)}>Назад</Button>
                 {step < STEPS.length - 1 ? (
-                  <Button type="button" className="h-10 px-4" disabled={errors.length > 0} onClick={() => setStep((s) => s + 1)}>
-                    Далее
-                  </Button>
+                  <Button type="button" className="h-10 px-4" disabled={blocked} onClick={() => setStep((value) => value + 1)}>Далее</Button>
                 ) : (
-                  <span className="text-sm text-[#6d665c]">Лист справа, на телефоне — ниже</span>
+                  <span className="text-sm text-[#6d665c]">Лист справа</span>
                 )}
               </div>
             </CardContent>
           </Card>
         </section>
-
         <aside ref={previewRef} className="space-y-3 lg:sticky lg:top-4">
           <div className="mx-auto w-full max-w-[440px] overflow-hidden rounded-xl bg-white shadow-[0_12px_40px_rgba(40,32,20,0.12)] ring-1 ring-black/5">
             <div className="aspect-[210/297] w-full" dangerouslySetInnerHTML={{ __html: svg }} />
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
-            <Button
-              type="button"
-              data-testid="copy-png"
-              className="h-10"
-              disabled={busy !== null || errors.length > 0}
-              onClick={() => run("copy", () => copyPng(svg), "Картинка скопирована. Вставьте её в смету или договор.")}
-            >
+            <Button type="button" data-testid="copy-png" className="h-10" disabled={busy !== null || blocked} onClick={() => run("copy", () => copyPng(svg), "Картинка скопирована. Вставьте её в смету или договор.")}>
               {busy === "copy" ? "Готовим…" : "Скопировать картинку"}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              data-testid="download-png"
-              className="h-10 bg-white"
-              disabled={busy !== null || errors.length > 0}
-              onClick={() => run("png", () => downloadPng(svg, `${filename}.png`), "PNG сохранён, 300 dpi.")}
-            >
+            <Button type="button" variant="outline" data-testid="download-png" className="h-10 bg-white" disabled={busy !== null || blocked} onClick={() => run("png", () => downloadPng(svg, `${filename}.png`), "PNG сохранён, 300 dpi.")}>
               {busy === "png" ? "Готовим…" : "Скачать PNG"}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              data-testid="download-pdf"
-              className="h-10 bg-white"
-              disabled={busy !== null || errors.length > 0}
-              onClick={() => run("pdf", () => downloadPdf(svg, `${filename}.pdf`), "PDF А4 сохранён.")}
-            >
+            <Button type="button" variant="outline" data-testid="download-pdf" className="h-10 bg-white" disabled={busy !== null || blocked} onClick={() => run("pdf", () => downloadPdf(svg, `${filename}.pdf`), "PDF А4 сохранён.")}>
               {busy === "pdf" ? "Готовим…" : "Скачать PDF A4"}
             </Button>
           </div>
-          {status && (
-            <p role="status" className="text-sm text-[#1e4f5f]">
-              {status}
-            </p>
-          )}
-          {problem && (
-            <p role="alert" className="text-sm text-red-700">
-              {problem}
-            </p>
-          )}
+          {status && <p role="status" className="text-sm text-[#1e4f5f]">{status}</p>}
+          {problem && <p role="alert" className="text-sm text-red-700">{problem}</p>}
         </aside>
       </main>
-
-      <input
-        ref={fileRef}
-        type="file"
-        accept="application/json,.json"
-        className="hidden"
-        onChange={async (event) => {
-          const file = event.target.files?.[0]
-          event.target.value = ""
-          if (!file) return
-          try {
-            const parsed = parseSketch(JSON.parse(await file.text()))
-            if (!parsed.sketch) {
-              setProblem(parsed.errors.join(" "))
-              return
-            }
-            patch(parsed.sketch)
-            setStep(STEPS.length - 1)
-            if (parsed.errors.length) setProblem(parsed.errors.join(" "))
-            else setStatus("JSON загружен.")
-          } catch {
-            setProblem("Файл не похож на JSON.")
-          }
-        }}
-      />
+      <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={async (event) => {
+        const file = event.target.files?.[0]
+        event.target.value = ""
+        if (!file) return
+        try {
+          const parsed = parseSketch(JSON.parse(await file.text()))
+          if (!parsed.sketch) { setProblem(parsed.errors.join(" ")); return }
+          patch(parsed.sketch)
+          setStep(STEPS.length - 1)
+          if (parsed.errors.length) setProblem(parsed.errors.join(" "))
+          else setStatus("JSON загружен.")
+        } catch { setProblem("Файл не похож на JSON.") }
+      }} />
     </div>
   )
 }
 
-function FormStep({
-  form,
-  onForm,
-  onExample,
-}: {
-  form: FormId
-  onForm: (form: FormId) => void
-  onExample: (id: string) => void
-}) {
-  const forms: FormId[] = ["corner-swing", "inline-sliding", "walk-in"]
+function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-2">
-        {forms.map((id) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={form === id}
-            onClick={() => onForm(id)}
-            className={`rounded-xl border px-4 py-3 text-left ${
-              form === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"
-            }`}
-          >
-            <span className="block font-medium">{formLabels[id].title}</span>
-            <span className="mt-1 block text-sm text-[#6d665c]">{formLabels[id].hint}</span>
+        {([
+          ["L", "Г-образная распашная", "Дверь у угла и глухой возврат."],
+          ["slide_line", "Раздвижная в линию", "Одна или две подвижные створки."],
+          ["walkin", "Walk-in", "Одна глухая панель со штангой."],
+        ] as const).map(([id, title, hint]) => (
+          <button key={id} type="button" aria-pressed={sketch.layout === id} onClick={() => onChange(applyLayout(sketch, id))} className={`rounded-xl border px-4 py-3 text-left ${sketch.layout === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"}`}>
+            <span className="block font-medium">{title}</span>
+            <span className="mt-1 block text-sm text-[#6d665c]">{hint}</span>
           </button>
         ))}
       </div>
+      {sketch.layout === "L" && (
+        <Field label="Возврат">
+          <Toggle value={sketch.return_side ?? "left"} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(return_side) => onChange(mirrorReturn(sketch, return_side as Side))} />
+        </Field>
+      )}
+      {sketch.layout === "slide_line" && sketch.slide && (
+        <>
+          <Field label="Подвижных створок">
+            <Toggle value={String(sketch.slide.moving_count)} options={[["1", "Одна"], ["2", "Две"]]} onChange={(value) => onChange(setSlideCount(sketch, value === "2" ? 2 : 1))} />
+          </Field>
+          {sketch.slide.moving_count === 1 && (
+            <Field label="Позиция">
+              <Toggle value={sketch.slide.position ?? "side"} options={[["side", "Сбоку, схема 24"], ["center", "По центру, схема 25"]]} onChange={(position) => onChange(setSlidePosition(sketch, position as "side" | "center"))} />
+            </Field>
+          )}
+          {sketch.slide.moving_count === 2 && (
+            <Field label="Глухие по краям">
+              <Toggle value={sketch.slide.fixed_edges ?? "none"} options={[["none", "Нет"], ["left", "Слева"], ["right", "Справа"], ["both", "С обеих"]]} onChange={(fixed_edges) => onChange(setFixedEdges(sketch, fixed_edges as NonNullable<Sketch["slide"]>["fixed_edges"]))} />
+            </Field>
+          )}
+        </>
+      )}
       <div>
-        <p className="mb-2 text-sm font-medium">Примеры</p>
+        <p className="mb-2 text-sm font-medium">Примеры из ТЗ</p>
         <div className="flex flex-wrap gap-2">
           {examples.map((example) => (
-            <Button key={example.id} type="button" variant="outline" className="h-8 bg-white" onClick={() => onExample(example.id)}>
-              {example.title}
-            </Button>
+            <Button key={example.id} type="button" variant="outline" className="h-8 bg-white" onClick={() => onChange(structuredClone(example.sketch))}>{example.title}</Button>
           ))}
         </div>
       </div>
@@ -290,331 +229,158 @@ function FormStep({
 function SizeStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
   return (
     <div className="grid gap-4">
-      <MmField
-        label="Ширина проёма"
-        value={sketch.widthMm}
-        min={limits.widthMm.min}
-        max={limits.widthMm.max}
-        onChange={(widthMm) =>
-          onChange({
-            ...sketch,
-            widthMm,
-            sliding: { ...sketch.sliding, panels: rescalePanels(sketch.sliding.panels, widthMm) },
-          })
-        }
-      />
-      {sketch.form === "corner-swing" && (
-        <MmField
-          label="Глубина проёма"
-          value={sketch.depthMm}
-          min={limits.depthMm.min}
-          max={limits.depthMm.max}
-          onChange={(depthMm) => onChange({ ...sketch, depthMm })}
-        />
+      <MmField label="Высота стекла" value={sketch.height} onChange={(height) => onChange({ ...sketch, height })} />
+      {sketch.layout === "L" && (
+        <>
+          <MmField label="Длина фронта" value={sketch.front.panels.reduce((s, p) => s + p.width, 0)} onChange={(total) => onChange(scaleFront(sketch, total))} />
+          <MmField label="Глубина возврата" value={sketch.return?.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, return: { panels: [{ kind: "fixed", width }], wall_far: true } })} />
+        </>
       )}
-      <MmField
-        label="Высота"
-        value={sketch.heightMm}
-        min={limits.heightMm.min}
-        max={limits.heightMm.max}
-        onChange={(heightMm) => onChange({ ...sketch, heightMm })}
-      />
+      {sketch.layout === "walkin" && (
+        <>
+          <MmField label="Ширина глухой" value={sketch.front.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })} />
+          <MmField label="Глубина зоны, D штанги" value={sketch.bar?.wall_distance ?? 0} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
+        </>
+      )}
+      {sketch.layout === "slide_line" && sketch.slide && (
+        <>
+          {sketch.front.panels.map((panel, index) => (
+            <MmField key={index} label={`Глухая ${index + 1}`} value={panel.width} onChange={(width) => onChange(setPanel(sketch, index, { ...panel, width }))} />
+          ))}
+          <MmField label="Проём, световой проход" value={sketch.slide.opening} onChange={(opening) => onChange({ ...sketch, slide: { ...sketch.slide!, opening } })} />
+          <p className="text-sm text-[#3f3a34]">Стекло створки = проём + нахлёст = {slidingGlassWidth(sketch) ?? "—"} мм. Габарит {slidingOverall(sketch) ?? "—"} мм. Нахлёст {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм на лист не выносится.</p>
+        </>
+      )}
     </div>
   )
 }
 
 function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
-  if (sketch.form === "walk-in") {
-    return <p className="text-sm text-[#3f3a34]">Одна глухая панель на всю ширину {sketch.widthMm} мм. Двери нет.</p>
-  }
-  if (sketch.form === "corner-swing") {
+  if (sketch.layout === "walkin") {
     return (
-      <div className="grid gap-4">
-        <RoleRow
-          title="Фронтальная сторона"
-          role={sketch.corner.front.role}
-          onChange={(role) => onChange({ ...sketch, corner: { ...sketch.corner, front: { ...sketch.corner.front, role } } })}
-        />
-        <RoleRow
-          title="Боковая сторона"
-          role={sketch.corner.side.role}
-          onChange={(role) => onChange({ ...sketch, corner: { ...sketch.corner, side: { ...sketch.corner.side, role } } })}
-        />
+      <div className="space-y-3">
+        <Field label="Стена у кромки">
+          <Toggle value={sketch.front.wall_left === false ? "right" : "left"} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(side) => onChange({
+            ...sketch,
+            front: { ...sketch.front, wall_left: side === "left", wall_right: side === "right", wall_fixing: sketch.front.wall_fixing ?? "profile" },
+          })} />
+        </Field>
+        <Field label="Крепление">
+          <Toggle value={sketch.front.wall_fixing ?? "profile"} options={[["profile", "Профиль"], ["clips", "Клипсы"]]} onChange={(wall_fixing) => onChange({ ...sketch, front: { ...sketch.front, wall_fixing: wall_fixing as "profile" | "clips" } })} />
+        </Field>
+      </div>
+    )
+  }
+  if (sketch.layout === "slide_line" && sketch.slide) {
+    return (
+      <div className="space-y-3">
+        {sketch.slide.moving_count === 1 && sketch.slide.position !== "center" && (
+          <Field label="Глухая">
+            <Toggle value={sketch.slide.fixed_side ?? "left"} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(fixed_side) => onChange({ ...sketch, slide: { ...sketch.slide!, fixed_side: fixed_side as Side } })} />
+          </Field>
+        )}
+        <p className="text-sm text-[#3f3a34]">Нахлёст из конфига: {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм. Ширину стекла створки вводить не нужно.</p>
       </div>
     )
   }
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Подвижных створок">
-          <Toggle
-            value={String(sketch.sliding.movingCount)}
-            options={[
-              ["1", "Одна"],
-              ["2", "Две"],
-            ]}
-            onChange={(value) => onChange(withSliding(sketch, { movingCount: value === "2" ? 2 : 1 }))}
-          />
-        </Field>
-        <Field label="Положение">
-          <Toggle
-            value={sketch.sliding.position}
-            options={[
-              ["side", "Сбоку"],
-              ["centre", "По центру"],
-            ]}
-            onChange={(position) => onChange(withSliding(sketch, { position: position as "side" | "centre" }))}
-          />
-        </Field>
-      </div>
-      {sketch.sliding.position === "side" && (
-        <Field label="С какой стороны створки">
-          <Toggle
-            value={sketch.sliding.doorSide}
-            options={[
-              ["left", "Слева"],
-              ["right", "Справа"],
-            ]}
-            onChange={(doorSide) => onChange(withSliding(sketch, { doorSide: doorSide as Side }))}
-          />
-        </Field>
-      )}
-      <div className="space-y-2">
-        <p className="text-sm font-medium">Ширины полотен</p>
-        {sketch.sliding.panels.map((panel, index) => (
-          <MmField
-            key={`${panel.role}-${index}`}
-            label={panel.role === "door" ? `Створка ${index + 1}` : `Глухая ${index + 1}`}
-            value={panel.widthMm}
-            min={limits.panelWidthMm.min}
-            max={limits.panelWidthMm.max}
-            onChange={(widthMm) =>
-              onChange({
-                ...sketch,
-                widthMm: setPanelWidth(sketch.sliding.panels, index, widthMm).reduce((sum, item) => sum + item.widthMm, 0),
-                sliding: { ...sketch.sliding, panels: setPanelWidth(sketch.sliding.panels, index, widthMm) },
-              })
-            }
-          />
-        ))}
-        <p className="text-xs text-[#6d665c]">
-          Сумма {sketch.sliding.panels.reduce((sum, panel) => sum + panel.widthMm, 0)} мм. Соседнее полотно забирает остаток.
-        </p>
-      </div>
-    </div>
-  )
-}
-
-function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
-  if (sketch.form === "walk-in") {
-    return (
-      <Field label="Стена, к которой крепится панель">
-        <Toggle
-          value={sketch.walkIn.wallSide}
-          options={[
-            ["left", "Слева"],
-            ["right", "Справа"],
-          ]}
-          onChange={(wallSide) => onChange({ ...sketch, walkIn: { ...sketch.walkIn, wallSide: wallSide as Side } })}
-        />
-      </Field>
-    )
-  }
-  if (sketch.form === "inline-sliding") {
-    if (sketch.sliding.movingCount === 2 && sketch.sliding.position === "centre") {
-      return <p className="text-sm text-[#3f3a34]">Две створки стоят в центре и разъезжаются к стенам.</p>
-    }
-    if (sketch.sliding.position === "side") {
-      return <p className="text-sm text-[#3f3a34]">Створка уезжает на глухое полотно. Сторона задаётся на предыдущем шаге.</p>
-    }
-    return (
-      <Field label="Куда уезжает створка">
-        <Toggle
-          value={sketch.sliding.slideDirection}
-          options={[
-            ["left", "Влево"],
-            ["right", "Вправо"],
-          ]}
-          onChange={(slideDirection) =>
-            onChange({
-              ...sketch,
-              sliding: { ...sketch.sliding, slideDirection: slideDirection as "left" | "right" },
-            })
-          }
-        />
-      </Field>
-    )
-  }
-  const rows: { key: "front" | "side"; title: string; leaf: Leaf }[] = [
-    { key: "front", title: "Фронтальная створка", leaf: sketch.corner.front },
-    { key: "side", title: "Боковая створка", leaf: sketch.corner.side },
-  ]
-  const doors = rows.filter((row) => row.leaf.role === "door")
-  if (!doors.length) return <p className="text-sm">Сначала отметьте хотя бы одну дверь.</p>
-  return (
-    <div className="space-y-5">
-      {doors.map((row) => (
-        <div key={row.key} className="space-y-3 rounded-xl border border-border p-3">
-          <p className="font-medium">{row.title}</p>
-          <Field label="Петли">
-            <RadioGroup
-              value={row.leaf.hingeSide}
-              onValueChange={(hingeSide) =>
-                onChange({
-                  ...sketch,
-                  corner: {
-                    ...sketch.corner,
-                    [row.key]: { ...row.leaf, hingeSide: hingeSide as Leaf["hingeSide"] },
-                  },
-                })
-              }
-              className="grid grid-cols-2 gap-2"
-            >
-              <RadioRow value="wall" label="У стены" />
-              <RadioRow value="corner" label="У угла" />
-            </RadioGroup>
-          </Field>
-          <Field label="Открывание">
-            <RadioGroup
-              value={row.leaf.swing}
-              onValueChange={(swing) =>
-                onChange({
-                  ...sketch,
-                  corner: { ...sketch.corner, [row.key]: { ...row.leaf, swing: swing as Swing } },
-                })
-              }
-              className="grid grid-cols-2 gap-2"
-            >
-              <RadioRow value="out" label="Наружу" />
-              <RadioRow value="in" label="Внутрь" />
-            </RadioGroup>
-          </Field>
+    <div className="space-y-3">
+      {sketch.front.panels.map((panel, index) => (
+        <div key={index} className="grid gap-2 rounded-lg border border-border p-3">
+          <Toggle value={panel.kind} options={[["door", "Распашная"], ["fixed", "Глухая"]]} onChange={(kind) => onChange(setPanel(sketch, index, { ...panel, kind: kind as Panel["kind"], swing: kind === "door" ? panel.swing ?? { hinge_edge: "left", direction: "out", angle: 90 } : undefined }))} />
+          <MmField label="Ширина стекла" value={panel.width} onChange={(width) => onChange(setPanel(sketch, index, { ...panel, width }))} />
         </div>
       ))}
     </div>
   )
 }
 
-function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
-  return (
-    <div className="space-y-5">
-      <Field label="Цвет фурнитуры">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {(Object.keys(finishes) as Finish[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={sketch.finish === id}
-              onClick={() => onChange({ ...sketch, finish: id })}
-              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                sketch.finish === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"
-              }`}
-            >
-              <span className="size-4 rounded-full border" style={{ background: finishes[id].fill, borderColor: finishes[id].stroke }} />
-              {finishes[id].label}
-            </button>
-          ))}
-        </div>
+function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
+  if (sketch.layout === "walkin") return <p className="text-sm">У открытой панели нет двери. Этот шаг пропускается.</p>
+  if (sketch.layout === "slide_line" && sketch.slide) {
+    if (sketch.slide.moving_count === 2) return <p className="text-sm">Две створки едут навстречу.</p>
+    return (
+      <Field label="Куда сдвигается створка">
+        <Toggle value={sketch.slide.direction} options={[["left", "Влево, на глухую"], ["right", "Вправо"]]} onChange={(direction) => onChange({ ...sketch, slide: { ...sketch.slide!, direction: direction as "left" | "right" } })} />
       </Field>
-      {sketch.form === "corner-swing" && (
-        <>
-          <BarControl
-            title="Штанга на фронтальной глухой"
-            enabled={sketch.corner.front.role === "fixed"}
-            angle={sketch.corner.front.barAngle}
-            length={sketch.corner.front.barLengthMm}
-            allowNone
-            onChange={(barAngle, barLengthMm) =>
-              onChange({ ...sketch, corner: { ...sketch.corner, front: { ...sketch.corner.front, barAngle, barLengthMm } } })
-            }
+    )
+  }
+  const index = sketch.front.panels.findIndex((panel) => panel.kind === "door")
+  const door = sketch.front.panels[index]
+  if (!door?.swing) return <p className="text-sm">Сначала отметьте дверь.</p>
+  const swing = door.swing
+  const setSwing = (patch: Partial<typeof swing>) => {
+    const panels = sketch.front.panels.map((panel, i) => i === index ? { ...panel, swing: { ...swing, ...patch } } : panel)
+    onChange({ ...sketch, front: { ...sketch.front, panels } })
+  }
+  return (
+    <div className="space-y-3">
+      <Field label="Петли">
+        <Toggle value={swing.hinge_edge} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(hinge_edge) => setSwing({ hinge_edge: hinge_edge as Side })} />
+      </Field>
+      <Field label="Открывание">
+        <Toggle value={swing.direction} options={[["out", "Наружу"], ["in", "Внутрь"]]} onChange={(direction) => setSwing({ direction: direction as "out" | "in" })} />
+      </Field>
+    </div>
+  )
+}
+
+function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
+  const door = sketch.front.panels.find((panel) => panel.kind === "door")
+  const auto = door ? autoHingeCount(door.width, sketch.height) : 2
+  const manual = sketch.hinges_count !== "auto" && sketch.hinges_count != null
+  return (
+    <div className="space-y-4">
+      <Field label="Цвет фурнитуры">
+        <Toggle value={sketch.hardware.color} options={hardwareColors.map((item) => [item.id, item.label])} onChange={(color) => onChange({ ...sketch, hardware: { color } })} />
+      </Field>
+      {sketch.layout === "L" && (
+        <Field label={manual ? `Число петель: ${sketch.hinges_count}. Авто сейчас ${auto}` : `Число петель: авто ${auto}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input className="h-10 w-24" type="number" min={2} value={manual ? sketch.hinges_count : auto} onChange={(event) => {
+              const value = Number(event.target.value)
+              if (Number.isFinite(value) && value >= 2) onChange({ ...sketch, hinges_count: value })
+            }} />
+            <Button type="button" variant="outline" className="h-10 bg-white" onClick={() => onChange({ ...sketch, hinges_count: "auto" })}>Авто ({auto})</Button>
+          </div>
+          {manual && auto !== sketch.hinges_count && <p className="text-xs text-[#6d665c]">Авто теперь {auto}. Сбросить к авто?</p>}
+        </Field>
+      )}
+      {sketch.layout !== "slide_line" && (
+        <Field label="Штанга">
+          <Toggle
+            value={sketch.bar?.mode ?? "none"}
+            options={sketch.layout === "walkin"
+              ? [["wall_90", "90° к стене"], ["wall_45", "45°"]]
+              : [["none", "Нет"], ["wall_90", "90°"], ["wall_45", "45°"], ["along_180", "180° вдоль кромки"]]}
+            onChange={(mode) => onChange({ ...sketch, bar: { ...sketch.bar, mode: mode as BarMode, wall_distance: sketch.bar?.wall_distance } })}
           />
-          <BarControl
-            title="Штанга на боковой глухой"
-            enabled={sketch.corner.side.role === "fixed"}
-            angle={sketch.corner.side.barAngle}
-            length={sketch.corner.side.barLengthMm}
-            allowNone
-            onChange={(barAngle, barLengthMm) =>
-              onChange({ ...sketch, corner: { ...sketch.corner, side: { ...sketch.corner.side, barAngle, barLengthMm } } })
-            }
-          />
-        </>
+        </Field>
       )}
-      {sketch.form === "inline-sliding" && (
-        <BarControl
-          title="Штанга на глухих панелях"
-          enabled
-          angle={sketch.sliding.barAngle}
-          length={sketch.sliding.barLengthMm}
-          allowNone
-          onChange={(barAngle, barLengthMm) => onChange({ ...sketch, sliding: { ...sketch.sliding, barAngle, barLengthMm } })}
-        />
-      )}
-      {sketch.form === "walk-in" && (
-        <BarControl
-          title="Штанга"
-          enabled
-          angle={sketch.walkIn.barAngle}
-          length={sketch.walkIn.barLengthMm}
-          onChange={(barAngle, barLengthMm) =>
-            onChange({
-              ...sketch,
-              walkIn: { ...sketch.walkIn, barAngle: barAngle ?? 90, barLengthMm },
-            })
-          }
-        />
-      )}
-      {sketch.form === "corner-swing" && (
-        <ul className="space-y-1 text-sm text-[#3f3a34]">
-          {framesOf(sketch)
-            .filter((frame) => frame.role === "door")
-            .map((frame, index) => {
-              const count = hingeCount(sketch.heightMm, frame.widthMm)
-              return (
-                <li key={index}>
-                  Створка {frame.widthMm} × {sketch.heightMm} мм — {count} {petli(count)}.
-                </li>
-              )
-            })}
-        </ul>
+      {sketch.layout === "slide_line" && sketch.slide && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={sketch.slide.bottom_u_profile !== false} onChange={(event) => onChange({ ...sketch, slide: { ...sketch.slide!, bottom_u_profile: event.target.checked } })} />
+          Нижний П-профиль
+        </label>
       )}
     </div>
   )
 }
 
 function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
-  const types: HandleType[] = sketch.form === "walk-in" ? ["none", "bar", "knob", "square"] : ["bar", "knob", "square"]
+  const handle = sketch.handle ?? { type: "horizontal" as HandleType, length: 470 }
+  const set = (patch: Partial<NonNullable<Sketch["handle"]>>) => onChange({ ...sketch, handle: { ...handle, ...patch } })
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2">
-        {types.map((type) => (
-          <button
-            key={type}
-            type="button"
-            aria-pressed={sketch.handle.type === type}
-            onClick={() => onChange({ ...sketch, handle: { ...sketch.handle, type } })}
-            className={`rounded-lg border px-3 py-3 text-sm ${
-              sketch.handle.type === type ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"
-            }`}
-          >
-            {handleLabels[type]}
-          </button>
-        ))}
-      </div>
-      {sketch.handle.type === "bar" && (
-        <Field label={`Длина скобы: ${sketch.handle.lengthMm} мм`}>
-          <Slider
-            min={limits.handleLengthMm.min}
-            max={limits.handleLengthMm.max}
-            step={10}
-            value={[sketch.handle.lengthMm]}
-            onValueChange={(value) => {
-              const lengthMm = Array.isArray(value) ? value[0] : value
-              onChange({ ...sketch, handle: { ...sketch.handle, lengthMm } })
-            }}
-          />
-          <p className="text-xs text-[#6d665c]">От {limits.handleLengthMm.min} до {limits.handleLengthMm.max} мм.</p>
+      <Toggle value={handle.type} options={[["knob", "Кнопка"], ["horizontal", "Горизонтальная скоба"], ["vertical", "Вертикальная скоба"]]} onChange={(type) => set({ type: type as HandleType, length: handle.length ?? handleLimits.defaultLength })} />
+      {handle.type !== "knob" && (
+        <Field label={`Длина скобы: ${handle.length ?? handleLimits.defaultLength} мм`}>
+          <Slider min={handleLimits.min} max={handleLimits.max} step={10} value={[handle.length ?? handleLimits.defaultLength]} onValueChange={(value) => set({ length: Array.isArray(value) ? value[0] : value })} />
+          <Input className="h-10" type="number" min={handleLimits.min} max={handleLimits.max} value={handle.length ?? ""} onChange={(event) => set({ length: Number(event.target.value) })} />
         </Field>
+      )}
+      {sketch.layout === "L" && handle.type !== "knob" && (
+        <MmField label="Отступ от притвора, на лист не выносится" value={handle.edge_offset ?? handleLimits.edgeOffset} onChange={(edge_offset) => set({ edge_offset })} />
       )}
     </div>
   )
@@ -624,260 +390,72 @@ function GlassStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sket
   return (
     <div className="space-y-4">
       <Field label="Толщина">
-        <Toggle
-          value={String(sketch.glass.thicknessMm)}
-          options={[
-            ["6", "6 мм"],
-            ["8", "8 мм"],
-            ["10", "10 мм"],
-          ]}
-          onChange={(value) =>
-            onChange({
-              ...sketch,
-              glass: { ...sketch.glass, thicknessMm: Number(value) as 6 | 8 | 10 },
-            })
-          }
-        />
+        <Toggle value={String(sketch.glass.thickness)} options={glassThicknesses.map((item) => [String(item), `${item} мм`])} onChange={(thickness) => onChange({ ...sketch, glass: { ...sketch.glass, thickness: Number(thickness) } })} />
       </Field>
-      <Field label="Вид стекла">
-        <div className="grid grid-cols-2 gap-2">
-          {(Object.keys(glassTints) as Tint[]).map((tint) => (
-            <button
-              key={tint}
-              type="button"
-              aria-pressed={sketch.glass.tint === tint}
-              onClick={() => onChange({ ...sketch, glass: { ...sketch.glass, tint } })}
-              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                sketch.glass.tint === tint ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"
-              }`}
-            >
-              <span className="size-4 rounded border border-[#cfc8bc]" style={{ background: glassTints[tint].fill }} />
-              {glassTints[tint].label}
-            </button>
-          ))}
-        </div>
+      <Field label="Вид">
+        <Toggle value={sketch.glass.type} options={glassTypes.map((item) => [item.id, item.label])} onChange={(type) => onChange({ ...sketch, glass: { ...sketch.glass, type } })} />
       </Field>
     </div>
   )
 }
 
-function PreviewNotes({ onUpload, onDownloadJson }: { onUpload: () => void; onDownloadJson: () => void }) {
-  return (
-    <div className="space-y-3 text-sm text-[#3f3a34]">
-      <p>Проверьте размеры, сторону открывания и штангу. Картинку можно вставить в документ как есть.</p>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" className="h-9 bg-white" onClick={onDownloadJson}>
-          Скачать JSON
-        </Button>
-        <Button type="button" variant="outline" className="h-9 bg-white" onClick={onUpload}>
-          Загрузить JSON
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function BarControl({
-  title,
-  enabled,
-  angle,
-  length,
-  allowNone,
-  onChange,
-}: {
-  title: string
-  enabled: boolean
-  angle: 90 | 45 | 180 | null
-  length: number
-  allowNone?: boolean
-  onChange: (angle: 90 | 45 | 180 | null, length: number) => void
-}) {
-  if (!enabled) return <p className="text-sm text-[#6d665c]">{title}: нет глухой панели.</p>
-  const options: [string, string][] = [
-    ["90", "90°"],
-    ["45", "45°"],
-    ["180", "180°"],
-  ]
-  if (allowNone) options.unshift(["none", "Без штанги"])
-  return (
-    <div className="space-y-3">
-      <Field label={title}>
-        <Toggle
-          value={angle == null ? "none" : String(angle)}
-          options={options}
-          onChange={(value) => onChange(value === "none" ? null : (Number(value) as 90 | 45 | 180), length)}
-        />
-      </Field>
-      {angle === 90 && (
-        <Field label={`Длина штанги до стены: ${length} мм`}>
-          <Slider
-            min={limits.barLengthMm.min}
-            max={limits.barLengthMm.max}
-            step={10}
-            value={[length]}
-            onValueChange={(value) => onChange(angle, Array.isArray(value) ? value[0] : value)}
-          />
-        </Field>
-      )}
-      <p className="text-xs text-[#6d665c]">
-        90° — от верхнего угла свободной кромки перпендикулярно стеклу в стену. 45° — по диагонали к боковой стене. 180° — вдоль верхней кромки.
-      </p>
-    </div>
-  )
-}
-
-function RoleRow({ title, role, onChange }: { title: string; role: "door" | "fixed"; onChange: (role: "door" | "fixed") => void }) {
-  return (
-    <Field label={title}>
-      <Toggle
-        value={role}
-        options={[
-          ["door", "Распашная"],
-          ["fixed", "Глухая"],
-        ]}
-        onChange={(value) => onChange(value as "door" | "fixed")}
-      />
-    </Field>
-  )
-}
-
-function RadioRow({ value, label }: { value: string; label: string }) {
-  return (
-    <label className="flex items-center gap-2 rounded-lg border border-border bg-white px-3 py-2 text-sm">
-      <RadioGroupItem value={value} />
-      {label}
-    </label>
-  )
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="space-y-2">
-      <Label>{label}</Label>
-      {children}
-    </div>
-  )
-}
-
-function Toggle({
-  value,
-  options,
-  onChange,
-}: {
-  value: string
-  options: [string, string][]
-  onChange: (value: string) => void
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map(([id, label]) => (
-        <Button
-          key={id}
-          type="button"
-          variant={value === id ? "default" : "outline"}
-          className={`h-9 ${value === id ? "" : "bg-white"}`}
-          aria-pressed={value === id}
-          onClick={() => onChange(id)}
-        >
-          {label}
-        </Button>
-      ))}
-    </div>
-  )
-}
-
-function MmField({
-  label,
-  value,
-  min,
-  max,
-  onChange,
-}: {
-  label: string
-  value: number
-  min: number
-  max: number
-  onChange: (value: number) => void
-}) {
-  return (
-    <Field label={label}>
-      <div className="relative">
-        <Input
-          className="h-10 pr-12"
-          inputMode="numeric"
-          type="number"
-          min={min}
-          max={max}
-          value={value}
-          onChange={(event) => {
-            const next = Number(event.target.value)
-            if (Number.isFinite(next)) onChange(next)
-          }}
-        />
-        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-[#6d665c]">мм</span>
-      </div>
-    </Field>
-  )
-}
-
-function applyForm(prev: Sketch, form: FormId): Sketch {
-  const next: Sketch = {
-    ...prev,
-    form,
-    corner: {
-      front: { ...prev.corner.front },
-      side: { ...prev.corner.side },
-    },
-    sliding: { ...prev.sliding, panels: prev.sliding.panels.map((panel) => ({ ...panel })) },
-    walkIn: { ...prev.walkIn },
-    handle: { ...prev.handle },
-    glass: { ...prev.glass },
-  }
-  if (form === "walk-in") {
-    next.widthMm = 620
-    next.heightMm = 2085
-    next.walkIn = { wallSide: "left", barAngle: 90, barLengthMm: 450 }
-    next.handle = { type: "none", lengthMm: prev.handle.lengthMm }
-  } else if (form === "inline-sliding") {
-    next.widthMm = 1400
-    next.heightMm = 2000
-    next.sliding = {
-      movingCount: 1,
-      position: "side",
-      doorSide: "left",
-      slideDirection: "left",
-      panels: [],
-      barAngle: null,
-      barLengthMm: 450,
-    }
-    next.sliding.panels = autoPanels(next)
-    if (next.handle.type === "none") next.handle = { type: "knob", lengthMm: 400 }
-  } else {
-    next.widthMm = 970
-    next.depthMm = 970
-    next.heightMm = 2050
-    next.corner = {
-      front: { role: "door", hingeSide: "wall", swing: "out", barAngle: null, barLengthMm: 450 },
-      side: { role: "fixed", hingeSide: "wall", swing: "out", barAngle: 90, barLengthMm: 970 },
-    }
-    if (next.handle.type === "none") next.handle = { type: "bar", lengthMm: 400 }
-  }
+function applyLayout(prev: Sketch, layout: Layout): Sketch {
+  const sample = examples.find((item) => item.sketch.layout === layout)?.sketch
+  if (!sample) return prev
+  const next = structuredClone(sample)
+  next.hardware = prev.hardware
+  next.glass = prev.glass
   return next
 }
 
-function withSliding(sketch: Sketch, patch: Partial<Sketch["sliding"]>): Sketch {
-  const sliding = { ...sketch.sliding, ...patch, panels: [] as Sketch["sliding"]["panels"] }
-  const next = { ...sketch, sliding }
-  sliding.panels = autoPanels(next)
+function mirrorReturn(sketch: Sketch, side: Side): Sketch {
+  const next = structuredClone(sketch)
+  next.return_side = side
+  if (side === "right" && next.front.panels[0]?.kind === "door") next.front.panels.reverse()
+  if (side === "left" && next.front.panels.at(-1)?.kind === "door" && next.front.panels[0]?.kind !== "door") next.front.panels.reverse()
+  const door = next.front.panels.find((panel) => panel.kind === "door")
+  if (door?.swing) door.swing.hinge_edge = side === "left" ? "left" : "right"
   return next
 }
 
-function fileBase(sketch: Sketch): string {
-  const size =
-    sketch.form === "corner-swing"
-      ? `${sketch.widthMm}x${sketch.depthMm}x${sketch.heightMm}`
-      : `${sketch.widthMm}x${sketch.heightMm}`
-  return `eskiz-${size}`
+function setSlideCount(sketch: Sketch, moving_count: 1 | 2): Sketch {
+  const slide = { ...sketch.slide!, moving_count, direction: moving_count === 2 ? "inward" as const : sketch.slide!.direction }
+  const front = { ...sketch.front, panels: moving_count === 2 ? [] : [{ kind: "fixed" as const, width: 600 }] }
+  if (moving_count === 1) slide.position = slide.position ?? "side"
+  return { ...sketch, front, slide, handle: { type: "knob", center_height: "mid" } }
+}
+
+function setSlidePosition(sketch: Sketch, position: "side" | "center"): Sketch {
+  const panels: Panel[] = position === "center"
+    ? [{ kind: "fixed", width: 500 }, { kind: "fixed", width: 500 }]
+    : [{ kind: "fixed", width: 600 }]
+  return { ...sketch, front: { ...sketch.front, panels }, slide: { ...sketch.slide!, position, opening: position === "center" ? 800 : 600 } }
+}
+
+function setFixedEdges(sketch: Sketch, fixed_edges: NonNullable<Sketch["slide"]>["fixed_edges"]): Sketch {
+  const panels: Panel[] = fixed_edges === "both"
+    ? [{ kind: "fixed", width: 400 }, { kind: "fixed", width: 400 }]
+    : fixed_edges === "left" || fixed_edges === "right"
+      ? [{ kind: "fixed", width: 400 }]
+      : []
+  return { ...sketch, front: { ...sketch.front, panels }, slide: { ...sketch.slide!, fixed_edges, fixed_side: fixed_edges === "right" ? "right" : "left" } }
+}
+
+function scaleFront(sketch: Sketch, total: number): Sketch {
+  const sum = sketch.front.panels.reduce((s, p) => s + p.width, 0) || 1
+  let used = 0
+  const panels = sketch.front.panels.map((panel, index) => {
+    if (index === sketch.front.panels.length - 1) return { ...panel, width: total - used }
+    const width = Math.max(1, Math.round((panel.width / sum) * total))
+    used += width
+    return { ...panel, width }
+  })
+  return { ...sketch, front: { ...sketch.front, panels } }
+}
+
+function setPanel(sketch: Sketch, index: number, panel: Panel): Sketch {
+  const panels = sketch.front.panels.map((item, i) => (i === index ? panel : item))
+  return { ...sketch, front: { ...sketch.front, panels } }
 }
 
 function downloadJson(sketch: Sketch) {
@@ -885,15 +463,32 @@ function downloadJson(sketch: Sketch) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = url
-  link.download = `${fileBase(sketch)}.json`
+  link.download = `${viewName(sketch)}.json`
   link.click()
   URL.revokeObjectURL(url)
 }
 
-function petli(count: number): string {
-  const mod10 = count % 10
-  const mod100 = count % 100
-  if (mod10 === 1 && mod100 !== 11) return "петля"
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "петли"
-  return "петель"
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="space-y-2"><Label>{label}</Label>{children}</div>
+}
+
+function Toggle({ value, options, onChange }: { value: string; options: [string, string][]; onChange: (value: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {options.map(([id, label]) => (
+        <Button key={id} type="button" variant={value === id ? "default" : "outline"} className={`h-9 ${value === id ? "" : "bg-white"}`} aria-pressed={value === id} onClick={() => onChange(id)}>{label}</Button>
+      ))}
+    </div>
+  )
+}
+
+function MmField({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  return (
+    <Field label={label}>
+      <div className="relative">
+        <Input className="h-10 pr-12" type="number" value={Number.isFinite(value) ? value : ""} onChange={(event) => { const next = Number(event.target.value); if (Number.isFinite(next)) onChange(next) }} />
+        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-[#6d665c]">мм</span>
+      </div>
+    </Field>
+  )
 }

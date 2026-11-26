@@ -1,82 +1,106 @@
-import { limits } from "@/config"
-import { autoPanels } from "@/domain/panels"
-import type { Panel, Sketch } from "@/domain/types"
+import { handleLimits } from "@/config"
+import { slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import type { Sketch } from "@/domain/types"
 
-const finishes = new Set(["chrome", "black", "gold", "satin", "white"])
-const tints = new Set(["clear", "ultra-clear", "bronze", "graphite", "frosted"])
-const forms = new Set(["corner-swing", "inline-sliding", "walk-in"])
-const thicknesses = new Set([6, 8, 10])
-const handleTypes = new Set(["none", "bar", "knob", "square"])
-const barAngles = new Set([90, 45, 180])
+export type IssueCode = "E-REQ" | "E-POS" | "E-RANGE" | "E-CFG"
 
-export function validate(sketch: Sketch): string[] {
-  const errors: string[] = []
-  const { widthMm: wL, depthMm: dL, heightMm: hL, handleLengthMm: hand, barLengthMm: bar, panelWidthMm: panel } = limits
+export type Issue = { code: IssueCode; message: string }
 
-  if (!forms.has(sketch.form)) errors.push("Неизвестная форма ограждения.")
-  checkRange(errors, "Ширина", sketch.widthMm, wL.min, wL.max)
-  checkRange(errors, "Высота", sketch.heightMm, hL.min, hL.max)
-  if (sketch.form === "corner-swing") {
-    checkRange(errors, "Глубина", sketch.depthMm, dL.min, dL.max)
-    const doors = [sketch.corner.front, sketch.corner.side].filter((l) => l.role === "door")
-    if (!doors.length) errors.push("Для распашной формы нужна хотя бы одна дверь.")
-    for (const leaf of [sketch.corner.front, sketch.corner.side]) {
-      if (leaf.role === "fixed" && leaf.barAngle != null && !barAngles.has(leaf.barAngle)) {
-        errors.push("Угол штанги: 90, 45 или 180 градусов.")
+export function validate(sketch: Sketch): Issue[] {
+  const errors: Issue[] = []
+  const pos = (name: string, value: number | undefined) => {
+    if (value == null || Number.isNaN(value)) errors.push({ code: "E-REQ", message: `${name}: укажите число.` })
+    else if (value <= 0) errors.push({ code: "E-POS", message: `${name}: нужно число больше нуля.` })
+  }
+
+  if (!sketch.layout) errors.push({ code: "E-REQ", message: "Выберите тип ограждения." })
+  pos("Высота", sketch.height)
+
+  if (sketch.layout === "L") {
+    if (!sketch.front.panels.length) errors.push({ code: "E-CFG", message: "На фронте нет панелей." })
+    for (const panel of sketch.front.panels) pos("Ширина панели", panel.width)
+    if (!sketch.return?.panels.length) errors.push({ code: "E-CFG", message: "Нет полотна возврата." })
+    for (const panel of sketch.return?.panels ?? []) pos("Глубина возврата", panel.width)
+    const doors = sketch.front.panels.filter((p) => p.kind === "door")
+    if (doors.length > 1) errors.push({ code: "E-CFG", message: "У распашной в v1 одна дверь." })
+    for (const door of doors) {
+      const edge = door.swing?.hinge_edge
+      const meet = edge === "left" ? "right" : "left"
+      const index = sketch.front.panels.indexOf(door)
+      const neighbor = meet === "right" ? sketch.front.panels[index + 1] : sketch.front.panels[index - 1]
+      const wallStop = meet === "right" ? sketch.front.wall_free_end : false
+      if (!neighbor && !wallStop) errors.push({ code: "E-CFG", message: "У притвора нет упора: глухой панели или стены." })
+    }
+  }
+
+  if (sketch.layout === "walkin") {
+    const panel = sketch.front.panels[0]
+    if (!panel || panel.kind !== "fixed") errors.push({ code: "E-CFG", message: "У walk-in одна глухая панель." })
+    pos("Ширина", panel?.width)
+    const mode = sketch.bar?.mode
+    if (mode !== "wall_90" && mode !== "wall_45") errors.push({ code: "E-CFG", message: "У walk-in штанга 90° или 45°." })
+    if (mode === "wall_90" || mode === "wall_45") pos("Глубина зоны", sketch.bar?.wall_distance)
+  }
+
+  if (sketch.layout === "slide_line") {
+    const slide = sketch.slide
+    if (!slide) errors.push({ code: "E-CFG", message: "Нет параметров раздвижной." })
+    else {
+      if (slide.moving_count !== 1 && slide.moving_count !== 2) {
+        errors.push({ code: "E-CFG", message: "Подвижных створок может быть одна или две." })
       }
-      if (leaf.role === "fixed" && leaf.barAngle === 90) {
-        checkRange(errors, "Длина штанги", leaf.barLengthMm, bar.min, bar.max)
+      pos("Проём", slide.opening)
+      if (slide.moving_count === 1 && slide.position === "center" && sketch.front.panels.filter((p) => p.kind === "fixed").length < 2) {
+        errors.push({ code: "E-CFG", message: "Для створки по центру нужны две глухие." })
       }
+      if (Array.isArray(slide.shares)) {
+        const sum = slide.shares.reduce((s, n) => s + n, 0)
+        if (sum !== slide.opening) errors.push({ code: "E-CFG", message: "Сумма долей проёма не равна проёму." })
+      }
+      for (const panel of sketch.front.panels) pos("Ширина глухой", panel.width)
     }
   }
-  if (sketch.form === "inline-sliding") {
-    if (sketch.sliding.movingCount !== 1 && sketch.sliding.movingCount !== 2) {
-      errors.push("Подвижных створок может быть одна или две.")
-    }
-    if (sketch.sliding.position !== "side" && sketch.sliding.position !== "centre") {
-      errors.push("Положение створок: сбоку или по центру.")
-    }
-    const panels = sketch.sliding.panels.length ? sketch.sliding.panels : autoPanels(sketch)
-    const doors = panels.filter((p) => p.role === "door").length
-    if (doors !== sketch.sliding.movingCount) {
-      errors.push("Число дверей в раскладке не совпадает с выбранным.")
-    }
-    const sum = panels.reduce((s, p) => s + p.widthMm, 0)
-    if (sum !== sketch.widthMm) {
-      errors.push(`Сумма ширин панелей ${sum} мм не равна проёму ${sketch.widthMm} мм.`)
-    }
-    for (const p of panels) checkRange(errors, "Ширина панели", p.widthMm, panel.min, panel.max)
-    if (sketch.sliding.barAngle != null && !barAngles.has(sketch.sliding.barAngle)) {
-      errors.push("Угол штанги: 90, 45 или 180 градусов.")
-    }
-    if (sketch.sliding.barAngle === 90) {
-      checkRange(errors, "Длина штанги", sketch.sliding.barLengthMm, bar.min, bar.max)
+
+  const handle = sketch.handle
+  if (handle && (handle.type === "horizontal" || handle.type === "vertical")) {
+    if (handle.length == null || Number.isNaN(handle.length)) {
+      errors.push({ code: "E-RANGE", message: "Укажите длину скобы от 200 до 500 мм." })
+    } else if (handle.length < handleLimits.min || handle.length > handleLimits.max) {
+      errors.push({ code: "E-RANGE", message: `Длина скобы: от ${handleLimits.min} до ${handleLimits.max} мм.` })
     }
   }
-  if (sketch.form === "walk-in") {
-    if (!barAngles.has(sketch.walkIn.barAngle)) errors.push("Угол штанги: 90, 45 или 180 градусов.")
-    if (sketch.walkIn.barAngle === 90) {
-      checkRange(errors, "Длина штанги", sketch.walkIn.barLengthMm, bar.min, bar.max)
-    }
+
+  if (!["L", "slide_line", "walkin"].includes(sketch.layout)) {
+    errors.push({ code: "E-CFG", message: "Неизвестный тип ограждения." })
   }
-  if (!finishes.has(sketch.finish)) errors.push("Неизвестный цвет фурнитуры.")
-  if (!tints.has(sketch.glass.tint)) errors.push("Неизвестный вид стекла.")
-  if (!thicknesses.has(sketch.glass.thicknessMm)) errors.push("Толщина стекла: 6, 8 или 10 мм.")
-  if (!handleTypes.has(sketch.handle.type)) errors.push("Неизвестный тип ручки.")
-  if (sketch.handle.type === "bar") {
-    checkRange(errors, "Длина ручки", sketch.handle.lengthMm, hand.min, hand.max)
+  const mode = sketch.bar?.mode
+  if (mode && !["none", "wall_90", "wall_45", "along_180"].includes(mode)) {
+    errors.push({ code: "E-CFG", message: "Неизвестный режим штанги." })
   }
+
   return errors
 }
 
-function checkRange(errors: string[], name: string, value: number, min: number, max: number) {
-  if (!Number.isFinite(value)) {
-    errors.push(`${name}: укажите число.`)
-    return
+export function warnings(sketch: Sketch): string[] {
+  const notes: string[] = []
+  if (sketch.height > 2600) notes.push("Высота больше 2600 мм: обычно нужно ЧПУ.")
+  if (sketch.layout === "L") {
+    for (const door of sketch.front.panels.filter((p) => p.kind === "door")) {
+      if (door.width > 1000 || sketch.height > 2200) notes.push("Необычно большая дверь. Эскиз всё равно строится.")
+      const length = sketch.handle?.length ?? 0
+      const edge = sketch.handle?.edge_offset ?? handleLimits.edgeOffset
+      if (sketch.handle && sketch.handle.type !== "knob" && length + edge > door.width) {
+        notes.push("Скоба не помещается на полотно. Длина в допуске, это предупреждение.")
+      }
+    }
   }
-  if (value < min || value > max) errors.push(`${name}: от ${min} до ${max} мм.`)
-}
-
-export function panelsSum(panels: Panel[]): number {
-  return panels.reduce((s, p) => s + p.widthMm, 0)
+  if (sketch.layout === "slide_line") {
+    const overall = slidingOverall(sketch) ?? 0
+    if (overall > 0 && (overall < 1100 || overall > 2000)) {
+      notes.push("Ширина раздвижной вне обычных 1100–2000 мм. Это подсказка, не ошибка.")
+    }
+    const glass = slidingGlassWidth(sketch)
+    if (glass != null) notes.push(`Стекло створки = проём + нахлёст = ${glass} мм.`)
+  }
+  return notes
 }

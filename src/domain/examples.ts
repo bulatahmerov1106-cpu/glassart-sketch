@@ -1,137 +1,162 @@
-import { autoPanels } from "@/domain/panels"
-import type { Leaf, Sketch } from "@/domain/types"
+import type { Sketch } from "@/domain/types"
 
-function door(): Leaf {
-  return { role: "door", hingeSide: "wall", swing: "out", barAngle: null, barLengthMm: 450 }
+/** Эталон №1 — Г-образная 970×970, дословно из ТЗ §6.4. */
+export const exampleL970: Sketch = {
+  schema_version: "1.3",
+  layout: "L",
+  return_side: "left",
+  height: 2050,
+  glass: { thickness: 8, type: "clear" },
+  hardware: { color: "PC" },
+  front: {
+    panels: [
+      { kind: "door", width: 600, swing: { hinge_edge: "left", direction: "out", angle: 90 } },
+      { kind: "fixed", width: 370 },
+    ],
+    wall_free_end: true,
+  },
+  return: { panels: [{ kind: "fixed", width: 970 }], wall_far: true },
+  handle: { type: "horizontal", length: 470, edge_offset: 40, center_height: 1025 },
+  hinges_count: "auto",
+  hinges: { offset_from_edges: 300 },
+  bar: { mode: "along_180", profile: "round_d19", connectors: "center_of_fixed", lift_drawing_mm: 50 },
+  sheet: { format: "A4", orientation: "portrait", scale: 12 },
 }
 
-function fixed(angle: 90 | 45 | 180 | null = 90, barLengthMm = 450): Leaf {
-  return { role: "fixed", hingeSide: "wall", swing: "out", barAngle: angle, barLengthMm }
+/** Эталон №2 — зеркальная Г 1200×900, по описанию ТЗ §6.4. */
+export const exampleLMirror: Sketch = {
+  schema_version: "1.3",
+  layout: "L",
+  return_side: "right",
+  height: 2000,
+  glass: { thickness: 8, type: "clear" },
+  hardware: { color: "PC" },
+  front: {
+    panels: [
+      { kind: "fixed", width: 600 },
+      { kind: "door", width: 600, swing: { hinge_edge: "right", direction: "out", angle: 90 } },
+    ],
+    wall_free_end: true,
+  },
+  return: { panels: [{ kind: "fixed", width: 900 }], wall_far: true },
+  handle: { type: "horizontal", length: 470, edge_offset: 40, center_height: 1025 },
+  hinges_count: "auto",
+  hinges: { offset_from_edges: 300 },
+  bar: { mode: "along_180", profile: "round_d19", connectors: "center_of_fixed", lift_drawing_mm: 50 },
+  sheet: { format: "A4", orientation: "portrait", scale: "auto" },
 }
 
-function sketch(partial: Sketch): Sketch {
-  const panels = partial.sliding.panels.length ? partial.sliding.panels : autoPanels(partial)
-  return { ...partial, sliding: { ...partial.sliding, panels } }
+/** Эталон №3 — walk-in 620×2085, штанга 90°. */
+export const exampleWalk: Sketch = {
+  schema_version: "1.3",
+  layout: "walkin",
+  height: 2085,
+  glass: { thickness: 8, type: "clear" },
+  hardware: { color: "PC" },
+  front: {
+    panels: [{ kind: "fixed", width: 620 }],
+    wall_left: true,
+    wall_right: false,
+    wall_fixing: "profile",
+  },
+  bar: { mode: "wall_90", profile: "round_d19", from: "free_top_corner", wall_distance: 800 },
+  sheet: { format: "A4", orientation: "portrait", scale: "auto" },
 }
 
-const slidingBase: Sketch["sliding"] = {
-  movingCount: 1,
-  position: "side",
-  doorSide: "left",
-  slideDirection: "left",
-  panels: [],
-  barAngle: null,
-  barLengthMm: 450,
+/** Раздвижная, 1 створка сбоку, схема №24. */
+export const exampleSlideSide: Sketch = {
+  schema_version: "1.3",
+  layout: "slide_line",
+  height: 2000,
+  glass: { thickness: 8, type: "clear" },
+  hardware: { color: "PC" },
+  front: { panels: [{ kind: "fixed", width: 600 }], wall_left: true, wall_right: true },
+  slide: {
+    moving_count: 1,
+    position: "side",
+    fixed_side: "left",
+    opening: 600,
+    overlap_mm: 40,
+    direction: "left",
+    system: "prado_500",
+    kit: "prado_510",
+    bottom_u_profile: true,
+    seals: { outer_212: true, inner_215: true },
+  },
+  handle: { type: "knob", center_height: "mid" },
+  bar: { mode: "none" },
+  sheet: { format: "A4", orientation: "portrait", scale: "auto" },
 }
 
-const walkBase: Sketch["walkIn"] = {
-  wallSide: "left",
-  barAngle: 90,
-  barLengthMm: 450,
+/** Раздвижная, 1 створка по центру, схема №25. */
+export const exampleSlideCenter: Sketch = {
+  schema_version: "1.3",
+  layout: "slide_line",
+  height: 2000,
+  glass: { thickness: 8, type: "clear" },
+  hardware: { color: "PC" },
+  front: {
+    panels: [
+      { kind: "fixed", width: 500 },
+      { kind: "fixed", width: 500 },
+    ],
+    wall_left: true,
+    wall_right: true,
+  },
+  slide: {
+    moving_count: 1,
+    position: "center",
+    opening: 800,
+    overlap_mm: 40,
+    direction: "left",
+    system: "prado_500",
+    kit: "prado_510",
+    bottom_u_profile: true,
+    seals: { outer_212: true, inner_215: true },
+  },
+  handle: { type: "knob", center_height: "mid" },
+  bar: { mode: "none" },
+  sheet: { format: "A4", orientation: "portrait", scale: "auto" },
 }
 
-/** Нормативный пример: Г-образная 970×970, высота 2050. */
-export const referenceSketch: Sketch = sketch({
-  id: "g90-970",
-  form: "corner-swing",
-  widthMm: 970,
-  depthMm: 970,
-  heightMm: 2050,
-  corner: { front: door(), side: fixed(90, 970) },
-  sliding: slidingBase,
-  walkIn: walkBase,
-  finish: "chrome",
-  handle: { type: "bar", lengthMm: 400 },
-  glass: { thicknessMm: 8, tint: "clear" },
-})
+/** Раздвижная, 2 створки навстречу. */
+export const exampleSlideTwo: Sketch = {
+  schema_version: "1.3",
+  layout: "slide_line",
+  height: 2000,
+  glass: { thickness: 8, type: "clear" },
+  hardware: { color: "PC" },
+  front: { panels: [], wall_left: true, wall_right: true },
+  slide: {
+    moving_count: 2,
+    opening: 1200,
+    shares: "equal",
+    overlap_mm: 40,
+    direction: "inward",
+    system: "prado_500",
+    kit: "prado_510",
+    bottom_u_profile: true,
+    seals: { outer_212: true, inner_215: true },
+  },
+  handle: { type: "knob", center_height: "mid" },
+  bar: { mode: "none" },
+  sheet: { format: "A4", orientation: "portrait", scale: "auto" },
+}
 
 export const examples: { id: string; title: string; sketch: Sketch }[] = [
-  { id: "g90-970", title: "Г-образная 970×970", sketch: referenceSketch },
-  {
-    id: "slide-1-side",
-    title: "Раздвижная, 1 створка сбоку",
-    sketch: sketch({
-      id: "slide-1-side",
-      form: "inline-sliding",
-      widthMm: 1400,
-      depthMm: 900,
-      heightMm: 2000,
-      corner: { front: door(), side: fixed() },
-      sliding: { ...slidingBase, movingCount: 1, position: "side", doorSide: "left" },
-      walkIn: walkBase,
-      finish: "chrome",
-      handle: { type: "knob", lengthMm: 400 },
-      glass: { thicknessMm: 8, tint: "clear" },
-    }),
-  },
-  {
-    id: "slide-2-centre",
-    title: "Раздвижная, 2 створки по центру",
-    sketch: sketch({
-      id: "slide-2-centre",
-      form: "inline-sliding",
-      widthMm: 1700,
-      depthMm: 900,
-      heightMm: 2000,
-      corner: { front: door(), side: fixed() },
-      sliding: {
-        ...slidingBase,
-        movingCount: 2,
-        position: "centre",
-        slideDirection: "apart",
-      },
-      walkIn: walkBase,
-      finish: "black",
-      handle: { type: "bar", lengthMm: 300 },
-      glass: { thicknessMm: 8, tint: "clear" },
-    }),
-  },
-  {
-    id: "slide-1-centre",
-    title: "Раздвижная, 1 створка по центру",
-    sketch: sketch({
-      id: "slide-1-centre",
-      form: "inline-sliding",
-      widthMm: 1500,
-      depthMm: 900,
-      heightMm: 2100,
-      corner: { front: door(), side: fixed() },
-      sliding: {
-        ...slidingBase,
-        movingCount: 1,
-        position: "centre",
-        slideDirection: "left",
-      },
-      walkIn: walkBase,
-      finish: "satin",
-      handle: { type: "bar", lengthMm: 350 },
-      glass: { thicknessMm: 6, tint: "graphite" },
-    }),
-  },
-  {
-    id: "walkin-620",
-    title: "Открытая панель 620×2085",
-    sketch: sketch({
-      id: "walkin-620",
-      form: "walk-in",
-      widthMm: 620,
-      depthMm: 900,
-      heightMm: 2085,
-      corner: { front: door(), side: fixed() },
-      sliding: slidingBase,
-      walkIn: { wallSide: "left", barAngle: 90, barLengthMm: 450 },
-      finish: "chrome",
-      handle: { type: "none", lengthMm: 400 },
-      glass: { thicknessMm: 8, tint: "clear" },
-    }),
-  },
+  { id: "g90-970", title: "Г-образная 970×970", sketch: exampleL970 },
+  { id: "g90-1200x900", title: "Г-образная 1200×900, зеркало", sketch: exampleLMirror },
+  { id: "walkin-620", title: "Walk-in 620×2085", sketch: exampleWalk },
+  { id: "slide-side", title: "Раздвижная, створка сбоку", sketch: exampleSlideSide },
+  { id: "slide-center", title: "Раздвижная, створка по центру", sketch: exampleSlideCenter },
+  { id: "slide-two", title: "Раздвижная, две створки", sketch: exampleSlideTwo },
 ]
 
-export function defaultSketch(): Sketch {
-  return structuredClone(referenceSketch)
+export function exampleById(id: string): Sketch | undefined {
+  const found = examples.find((item) => item.id === id)
+  return found ? structuredClone(found.sketch) : undefined
 }
 
-export function exampleById(id: string): Sketch | undefined {
-  const found = examples.find((e) => e.id === id)
-  return found ? structuredClone(found.sketch) : undefined
+export function defaultSketch(): Sketch {
+  return structuredClone(exampleL970)
 }

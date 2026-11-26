@@ -1,51 +1,65 @@
-export type FormId = "corner-swing" | "inline-sliding" | "walk-in"
-export type Role = "door" | "fixed"
-export type HingeSide = "wall" | "corner"
-export type Swing = "out" | "in"
+export type Layout = "L" | "slide_line" | "walkin"
+export type PanelKind = "door" | "fixed"
+export type HingesCount = "auto" | number
+export type BarMode = "none" | "wall_90" | "wall_45" | "along_180"
+export type HandleType = "knob" | "horizontal" | "vertical"
 export type Side = "left" | "right"
-export type SlideDirection = "left" | "right" | "apart"
-export type BarAngle = 90 | 45 | 180
-export type Finish = "chrome" | "black" | "gold" | "satin" | "white"
-export type Tint = "clear" | "ultra-clear" | "bronze" | "graphite" | "frosted"
-export type HandleType = "none" | "bar" | "knob" | "square"
-export type Thickness = 6 | 8 | 10
-
-export type Leaf = {
-  role: Role
-  hingeSide: HingeSide
-  swing: Swing
-  barAngle: BarAngle | null
-  barLengthMm: number
-}
 
 export type Panel = {
-  role: Role
-  widthMm: number
+  kind: PanelKind
+  width: number
+  swing?: { hinge_edge: Side; direction: "out" | "in"; angle: 90 | 180 }
 }
 
-/** Входной JSON эскиза. Все пять примеров имеют эту форму. */
+/** Входной JSON ТЗ v1.3. Ширину стекла раздвижной створки не передают. */
 export type Sketch = {
-  id?: string
-  form: FormId
-  widthMm: number
-  depthMm: number
-  heightMm: number
-  corner: { front: Leaf; side: Leaf }
-  sliding: {
-    movingCount: 1 | 2
-    position: "side" | "centre"
-    doorSide: Side
-    slideDirection: SlideDirection
+  schema_version: "1.3"
+  layout: Layout
+  return_side?: Side
+  height: number
+  glass: { thickness: number; type: string }
+  hardware: { color: string }
+  front: {
     panels: Panel[]
-    barAngle: BarAngle | null
-    barLengthMm: number
+    wall_free_end?: boolean
+    wall_left?: boolean
+    wall_right?: boolean
+    wall_fixing?: "profile" | "clips"
   }
-  walkIn: {
-    wallSide: Side
-    barAngle: BarAngle
-    barLengthMm: number
+  return?: {
+    panels: Panel[]
+    wall_far?: boolean
   }
-  finish: Finish
-  handle: { type: HandleType; lengthMm: number }
-  glass: { thicknessMm: Thickness; tint: Tint }
+  slide?: {
+    moving_count: 1 | 2
+    position?: "side" | "center"
+    fixed_side?: Side
+    /** Глухие по краям при двух створках. */
+    fixed_edges?: "none" | "left" | "right" | "both"
+    opening: number
+    overlap_mm?: number
+    shares?: "equal" | [number, number]
+    direction: "left" | "right" | "inward"
+    system?: string
+    kit?: string
+    bottom_u_profile?: boolean
+    seals?: { outer_212?: boolean; inner_215?: boolean }
+  }
+  handle?: {
+    type: HandleType
+    length?: number
+    edge_offset?: number
+    center_height?: number | "mid"
+  }
+  hinges_count?: HingesCount
+  hinges?: { offset_from_edges?: number }
+  bar?: {
+    mode: BarMode
+    profile?: string
+    connectors?: string
+    lift_drawing_mm?: number
+    from?: string
+    wall_distance?: number
+  }
+  sheet?: { format?: "A4"; orientation?: "portrait" | "landscape"; scale?: number | "auto" }
 }

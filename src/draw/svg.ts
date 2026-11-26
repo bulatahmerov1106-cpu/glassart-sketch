@@ -1,541 +1,321 @@
-import { drawing, finishes, glassTints, hardware, limits, sheet } from "@/config"
-import { autoPanels } from "@/domain/panels"
-import { formTitle, sheetCaption, sizeLine } from "@/domain/text"
-import { hingeCenters, hingeCount } from "@/domain/hinges"
+import { projection, scaleSeries, sheet, style } from "@/config"
+import { resolve, slidingOverall, type Model, type V3 } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
-import {
-  along,
-  barSegments,
-  framesOf,
-  handlePoint,
-  hingePoint,
-  type BarSeg,
-  type Frame,
-} from "@/draw/frames"
-import { project } from "@/draw/project"
-import {
-  add3,
-  cross3,
-  dist3,
-  mul3,
-  norm3,
-  sub3,
-  v3,
-  type Vec2,
-  type Vec3,
-} from "@/draw/vec"
 
-type Face = { pts: Vec3[]; fill: string; stroke: string; sw: number; part?: string; extra?: string }
+type P2 = { x: number; y: number }
 
-const UP = v3(0, 1, 0)
+const RAD = (projection.angleDeg * Math.PI) / 180
+const COS = Math.cos(RAD)
+const SIN = Math.sin(RAD)
 
 export function renderSheet(sketch: Sketch): string {
-  const frames = framesOf(sketch)
-  const bars = barSegments(frames, sketch.heightMm)
-  const tint = glassTints[sketch.glass.tint]?.fill ?? glassTints.clear.fill
-  const finish = finishes[sketch.finish] ?? finishes.chrome
-  const faces: Face[] = []
-  faces.push(...walls(sketch, frames, bars))
-
-  const ordered = [...frames].sort((a, b) => b.zShift - a.zShift)
-  for (const frame of ordered) {
-    faces.push(...glassFaces(frame, sketch, tint))
-    if (frame.role === "fixed") faces.push(...profileFace(frame, sketch, finish.fill, finish.stroke))
+  const model = resolve(sketch)
+  const rawPts = collect(model)
+  const projected = rawPts.map((p) => raw(p, model.depthSign))
+  const minX = Math.min(...projected.map((p) => p.x))
+  const maxX = Math.max(...projected.map((p) => p.x))
+  const minY = Math.min(...projected.map((p) => p.y))
+  const maxY = Math.max(...projected.map((p) => p.y))
+  const scale = chooseScale(sketch, maxX - minX, maxY - minY)
+  const area = { x0: 11, y0: 16, x1: sheet.widthMm - 11, y1: 266 }
+  const ox = (area.x0 + area.x1) / 2 - (scale * (minX + maxX)) / 2
+  const oy = (area.y0 + area.y1) / 2 - (scale * (minY + maxY)) / 2
+  const P = (v: V3): P2 => {
+    const q = raw(v, model.depthSign)
+    return { x: ox + q.x * scale, y: oy + q.y * scale }
+  }
+  const svgP = (v: V3): P2 => {
+    const p = P(v)
+    return { x: p.x, y: sheet.heightMm - p.y }
   }
 
-  if (sketch.form === "inline-sliding") {
-    faces.push(...trackFaces(sketch, finish.fill, finish.stroke))
-    faces.push(...channelFaces(sketch, finish.fill, finish.stroke))
+  const parts: string[] = []
+  parts.push(frame())
+  parts.push(header(sketch))
+
+  for (const wall of model.walls) parts.push(hatch(wall.map(svgP)))
+  if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b)))
+
+  const returns = model.panes.filter((p) => p.role === "return")
+  const fronts = model.panes.filter((p) => p.role === "front")
+  for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true))
+  for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false))
+  if (model.joint) {
+    const a = svgP(model.joint.a)
+    const b = svgP(model.joint.b)
+    parts.push(`<line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="${style.jointStroke}" data-part="joint"/>`)
+  }
+  if (model.uProfile) parts.push(channel(svgP(model.uProfile.a), svgP(model.uProfile.b), "u-profile"))
+  for (const alt of model.altBottom) {
+    const a = svgP(alt.seg.a)
+    const b = svgP(alt.seg.b)
+    parts.push(`<line data-part="${alt.kind}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.7"/>`)
+    parts.push(text((a.x + b.x) / 2, (a.y + b.y) / 2 + 3.2, alt.kind === "101-A" ? "101-А" : "101-2", 6.2, style.muted))
+  }
+  if (model.track) {
+    const a = svgP(model.track.a)
+    const b = svgP(model.track.b)
+    parts.push(`<line data-part="track" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`)
+  }
+  for (const roller of model.rollers) {
+    const p = svgP(roller)
+    parts.push(`<circle data-part="roller" cx="${n(p.x)}" cy="${n(p.y)}" r="2.1" fill="${style.barDark}" stroke="${style.edge}" stroke-width="0.2"/>`)
+  }
+  for (const seal of model.seals) {
+    const a = svgP(seal.a)
+    const b = svgP(seal.b)
+    parts.push(`<line data-part="seal" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.accent2}" stroke-width="0.45" stroke-dasharray="1.2 0.8"/>`)
   }
 
-  const cloud = [
-    ...faces.flatMap((f) => f.pts),
-    ...bars.flatMap((b) => [b.from, b.to, add3(b.to, v3(0, -hardware.barWallPatchHeightMm, 0))]),
-    ...frames.flatMap((f) => openingPoints(f)),
-    ...frames.flatMap((f) => [add3(f.wall, v3(0, sketch.heightMm, 0)), add3(f.free, v3(0, sketch.heightMm, 0))]),
-  ]
-  const fit = fitCloud(cloud)
-  const P = (p: Vec3) => project(p, fit.origin, fit.scale)
-
-  const body: string[] = []
-  body.push(`<rect width="${sheet.widthMm}" height="${sheet.heightMm}" fill="${sheet.paper}"/>`)
-  body.push(
-    `<rect x="${sheet.frameInsetMm}" y="${sheet.frameInsetMm}" width="${sheet.widthMm - sheet.frameInsetMm * 2}" height="${sheet.heightMm - sheet.frameInsetMm * 2}" fill="none" stroke="${sheet.ink}" stroke-width="0.35"/>`,
-  )
-
-  for (const face of faces) {
-    body.push(polygon(face.pts.map(P), face.fill, face.stroke, face.sw, face.part, face.extra))
-  }
-  for (const frame of ordered) {
-    body.push(sheen(frame, sketch.heightMm, P))
+  for (const hinge of model.hinges) {
+    const p = svgP(hinge)
+    parts.push(
+      `<rect data-part="hinge" data-x="${n(hinge.x)}" data-y="${n(hinge.y)}" data-z="${n(hinge.z)}" x="${n(p.x - style.hingePaper.w / 2)}" y="${n(p.y - style.hingePaper.h / 2)}" width="${style.hingePaper.w}" height="${style.hingePaper.h}" fill="#3A3A3A" stroke="#1A1A1A" stroke-width="0.18"/>`,
+    )
   }
 
-  for (const bar of bars) {
-    body.push(drawBar(bar, P, fit.scale, finish.fill, finish.stroke))
-    if (bar.angle === 90 && !barMeetsWall(bar, sketch)) body.push(drawWallPatch(bar, P, finish.stroke))
-  }
-
-  for (const frame of frames) {
-    if (frame.role === "door" && frame.hingeSide) {
-      body.push(...drawHinges(frame, sketch, P, finish.fill, finish.stroke))
-      body.push(drawOpening(frame, P))
+  if (model.handle?.type === "knob") {
+    for (const at of model.handle.at) {
+      const p = svgP(at)
+      parts.push(`<circle data-part="handle" data-type="knob" cx="${n(p.x)}" cy="${n(p.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
     }
-    if (frame.role === "door" && sketch.form === "inline-sliding") {
-      body.push(drawSlideArrow(frame, sketch, P))
-    }
-    if (sketch.handle.type !== "none" && (frame.role === "door" || sketch.form === "walk-in")) {
-      body.push(drawHandle(frame, sketch, P, fit.scale, finish.fill, finish.stroke))
+  }
+  for (const grip of model.grips) {
+    const a = svgP(grip.a)
+    const b = svgP(grip.b)
+    parts.push(`<line data-part="handle" data-type="bar" data-length="${model.handle && model.handle.type !== "knob" ? model.handle.length : ""}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.handle}" stroke-width="${style.handleStroke}" stroke-linecap="butt"/>`)
+    for (const end of [grip.a, grip.b]) {
+      const glass = { ...end, y: 0 }
+      const g = svgP(glass)
+      const e = svgP(end)
+      parts.push(`<line x1="${n(g.x)}" y1="${n(g.y)}" x2="${n(e.x)}" y2="${n(e.y)}" stroke="${style.handle}" stroke-width="1.15"/>`)
+      parts.push(`<circle cx="${n(e.x)}" cy="${n(e.y)}" r="0.9" fill="${style.handle}"/>`)
     }
   }
 
-  body.push(...dimensions(sketch, frames, bars, P))
-  body.push(titles(sketch))
+  if (model.swingArrow) {
+    const a = svgP(model.swingArrow.from)
+    const b = svgP(model.swingArrow.to)
+    const mid = svgP(model.swingArrow.labelAt)
+    const c = { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) - 7 }
+    parts.push(
+      `<path data-part="opening" d="M ${n(a.x)} ${n(a.y)} Q ${n(c.x)} ${n(c.y)} ${n(b.x)} ${n(b.y)}" fill="none" stroke="${style.accent}" stroke-width="0.42"/>`,
+    )
+    parts.push(arrowHead(b, { x: b.x - c.x, y: b.y - c.y }, style.accent))
+    parts.push(text(mid.x, mid.y, model.swingArrow.label, 7.4, style.accent))
+  }
+  for (const arrow of model.slideArrows) {
+    const a = svgP(arrow.a)
+    const b = svgP(arrow.b)
+    parts.push(`<line data-part="slide-arrow" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.accent}" stroke-width="0.42"/>`)
+    parts.push(arrowHead(b, { x: b.x - a.x, y: b.y - a.y }, style.accent))
+  }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" data-part="sheet" data-form="${sketch.form}" viewBox="0 0 ${sheet.widthMm} ${sheet.heightMm}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" font-family="Manrope, Arial, sans-serif">
+  for (const bar of model.bars) {
+    const a = svgP(bar.a)
+    const b = svgP(bar.b)
+    parts.push(
+      `<line data-part="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`,
+    )
+  }
+  for (const fit of model.fittings) {
+    const p = svgP(fit.at)
+    parts.push(
+      `<rect data-part="fitting" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - fit.size / 2)}" y="${n(p.y - fit.size / 2)}" width="${fit.size}" height="${fit.size}" fill="${style.barDark}" stroke="#1A1A1A" stroke-width="0.2"/>`,
+    )
+    if (fit.label) {
+      const dx = fit.labelAt === "side" ? -8 : 0
+      const dy = fit.labelAt === "below" ? 6.6 : fit.labelAt === "side" ? 7 : 6
+      parts.push(text(p.x + dx, p.y + dy, fit.label, 6.8, style.barDark))
+    }
+  }
+  if (model.cornerJoint) {
+    const p = svgP(model.cornerJoint)
+    const s = style.cornerFittingPaper
+    parts.push(
+      `<rect data-part="corner-joint" data-x="${n(model.cornerJoint.x)}" data-y="${n(model.cornerJoint.y)}" data-z="${n(model.cornerJoint.z)}" x="${n(p.x - s / 2)}" y="${n(p.y - s / 2)}" width="${s}" height="${s}" fill="${style.barDark}" stroke="#1A1A1A" stroke-width="0.22"/>`,
+    )
+  }
+
+  for (const pane of model.panes) {
+    const p = svgP(pane.labelAt)
+    parts.push(text(p.x, p.y, pane.label, 9, style.accent2, `data-part="panel-label"`))
+  }
+  for (const extra of model.extraLabels) {
+    const p = svgP(extra.at)
+    const dy = extra.dy ?? 0
+    parts.push(text(p.x, p.y - dy, extra.text, extra.text === "449" ? 6.6 : 8, style.barDark, `data-part="label"`))
+  }
+  for (const dim of model.dims) {
+    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset))
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" data-part="sheet" data-layout="${sketch.layout}" viewBox="0 0 ${sheet.widthMm} ${sheet.heightMm}" width="100%" height="100%" font-family="Liberation Sans, Arial, sans-serif">
+  <rect width="${sheet.widthMm}" height="${sheet.heightMm}" fill="#ffffff"/>
   <defs>
-    <pattern id="hatch" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-      <line x1="0" y1="0" x2="0" y2="2.4" stroke="${sheet.hatch}" stroke-width="0.35"/>
+    <pattern id="hatch" width="2.6" height="2.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="2.6" stroke="${style.wallEdge}" stroke-width="0.32"/>
     </pattern>
   </defs>
-  ${body.filter(Boolean).join("\n  ")}
+  ${parts.join("\n  ")}
 </svg>`
 }
 
-function fitCloud(points: Vec3[]): { origin: Vec2; scale: number } {
-  const probe = points.map((p) => project(p, { x: 0, y: 0 }, 1))
-  const xs = probe.map((p) => p.x)
-  const ys = probe.map((p) => p.y)
-  const minX = Math.min(...xs)
-  const maxX = Math.max(...xs)
-  const minY = Math.min(...ys)
-  const maxY = Math.max(...ys)
-  const bw = Math.max(1, maxX - minX)
-  const bh = Math.max(1, maxY - minY)
-  const areaX = sheet.drawSideMm + sheet.dimPadMm
-  const areaY = sheet.drawTopMm + 2
-  const areaW = sheet.widthMm - areaX - sheet.drawSideMm - sheet.dimPadMm
-  const areaH = sheet.heightMm - areaY - sheet.drawBottomMm - sheet.dimPadMm
-  const scale = Math.min(areaW / bw, areaH / bh)
-  const midX = (minX + maxX) / 2
-  const midY = (minY + maxY) / 2
-  const cx = areaX + areaW / 2
-  const cy = areaY + areaH / 2
-  return { scale, origin: { x: cx - scale * midX, y: cy - scale * midY } }
+function chooseScale(sketch: Sketch, worldW: number, worldH: number): number {
+  const given = sketch.sheet?.scale
+  if (typeof given === "number" && given > 0) return 1 / given
+  const availW = sheet.widthMm - 28
+  const availH = 250
+  const fit = Math.min(availW / Math.max(worldW, 1), availH / Math.max(worldH, 1))
+  const denom = 1 / fit
+  const picked = scaleSeries.find((item) => item >= denom - 0.05) ?? scaleSeries[scaleSeries.length - 1]
+  return 1 / picked
 }
 
-function walls(sketch: Sketch, frames: Frame[], bars: BarSeg[]): Face[] {
-  const h = sketch.heightMm + hardware.barAboveGlassMm + 8
-  const band = drawing.wallBandMm
-  const depth = drawing.wallDepthMm
-  const faces: Face[] = []
-  const push = (origin: Vec3, u: Vec3, nu: number, nv = h) => {
-    faces.push({
-      pts: quad(origin, u, UP, nu, nv),
-      fill: "url(#hatch)",
-      stroke: sheet.ink,
-      sw: 0.28,
-      part: "wall",
-    })
+function raw(p: V3, depthSign: -1 | 1): P2 {
+  return {
+    x: p.x + depthSign * projection.k * p.y * COS,
+    y: p.z + projection.k * p.y * SIN,
   }
+}
 
-  if (sketch.form === "corner-swing") {
-    const front = frames[1]
-    const side = frames[0]
-    const reachX = Math.max(band, ...bars.map((b) => b.to.x - sketch.widthMm), 0)
-    const reachZ = Math.max(depth, ...bars.map((b) => b.to.z - sketch.depthMm), 0)
-    push(front.wall, v3(1, 0, 0), Math.max(band, reachX))
-    push(front.wall, v3(0, 0, 1), Math.min(depth, sketch.depthMm))
-    push(add3(front.wall, v3(Math.max(band, reachX), 0, 0)), v3(0, 0, 1), Math.min(depth, sketch.depthMm))
-    push(side.wall, v3(-1, 0, 0), band)
-    push(side.wall, v3(0, 0, 1), Math.max(band, reachZ))
-    push(add3(side.wall, v3(-band, 0, 0)), v3(0, 0, 1), Math.max(band, reachZ))
-    const backX = Math.max(sketch.widthMm * 0.45, ...bars.filter((b) => b.angle === 45).map((b) => b.to.x))
-    push(v3(0, 0, sketch.depthMm), v3(1, 0, 0), Math.max(backX, band))
-  } else if (sketch.form === "walk-in") {
-    const frame = frames[0]
-    const zMax = sketch.walkIn.barAngle === 45 ? Math.max(depth, ...bars.map((b) => b.to.z)) : depth
-    const sideSign = sketch.walkIn.wallSide === "left" ? -1 : 1
-    const origin = frame.wall
-    push(origin, v3(sideSign, 0, 0), band)
-    push(origin, v3(0, 0, 1), zMax)
-    push(add3(origin, v3(sideSign * band, 0, 0)), v3(0, 0, 1), zMax)
-  } else {
-    push(v3(0, 0, 0), v3(-1, 0, 0), band)
-    push(v3(0, 0, 0), v3(0, 0, 1), depth)
-    push(v3(sketch.widthMm, 0, 0), v3(1, 0, 0), band)
-    push(v3(sketch.widthMm, 0, 0), v3(0, 0, 1), depth)
+function collect(model: Model): V3[] {
+  const pts: V3[] = []
+  for (const wall of model.walls) pts.push(...wall)
+  for (const pane of model.panes) {
+    pts.push(pane.a, pane.b, { ...pane.a, z: model.height }, { ...pane.b, z: model.height })
   }
-  return faces
-}
-
-function glassFaces(frame: Frame, sketch: Sketch, fill: string): Face[] {
-  const h = sketch.heightMm
-  const t = sketch.glass.thicknessMm
-  const a = shift(frame, frame.wall)
-  const b = shift(frame, frame.free)
-  const n = frame.thickness
-  const top = (p: Vec3) => add3(p, v3(0, h, 0))
-  const thick = (p: Vec3) => add3(p, mul3(n, t))
-  const outer = [a, b, top(b), top(a)]
-  const cap = [top(a), top(b), thick(top(b)), thick(top(a))]
-  const edge = [b, thick(b), thick(top(b)), top(b)]
-  const stroke = sheet.glassStroke
-  return [
-    { pts: cap, fill: "#f4f7f8", stroke, sw: 0.25, part: "glass-edge" },
-    { pts: edge, fill: "#e7eef1", stroke, sw: 0.25, part: "glass-edge" },
-    { pts: outer, fill: "#ffffff", stroke: "none", sw: 0, part: "glass-under" },
-    { pts: outer, fill, stroke, sw: 0.4, part: "glass", extra: `data-role="${frame.role}"` },
-  ]
-}
-
-function profileFace(frame: Frame, sketch: Sketch, fill: string, stroke: string): Face[] {
-  const h = sketch.heightMm
-  const w = hardware.wallProfileMm
-  const u = along(frame)
-  const a = shift(frame, frame.wall)
-  const b = add3(a, mul3(u, w))
-  const pts = [a, b, add3(b, v3(0, h, 0)), add3(a, v3(0, h, 0))]
-  return [{ pts, fill, stroke, sw: 0.25, part: "profile" }]
-}
-
-function trackFaces(sketch: Sketch, fill: string, stroke: string): Face[] {
-  const y0 = sketch.heightMm
-  const y1 = y0 + hardware.trackHeightMm
-  const z0 = -hardware.trackDepthMm
-  const z1 = 4
-  const x0 = -hardware.trackOverhangMm
-  const x1 = sketch.widthMm + hardware.trackOverhangMm
-  const box = prism(x0, x1, y0, y1, z0, z1)
-  return box.map((pts) => ({
-    pts,
-    fill,
-    stroke,
-    sw: 0.3,
-    part: "track",
-  }))
-}
-
-function channelFaces(sketch: Sketch, fill: string, stroke: string): Face[] {
-  const h = hardware.uHeightMm
-  const d = hardware.uDepthMm
-  const lip = hardware.uLipMm
-  const x0 = 0
-  const x1 = sketch.widthMm
-  const parts: Face[] = []
-  const add = (pts: Vec3[]) => parts.push({ pts, fill, stroke, sw: 0.28, part: "u-profile" })
-  add(prism(x0, x1, -h, -h + lip, -d, 0)[0])
-  add([v3(x0, -h, -d), v3(x1, -h, -d), v3(x1, 0, -d), v3(x0, 0, -d)])
-  add([v3(x0, -h, -lip), v3(x1, -h, -lip), v3(x1, 0, -lip), v3(x0, 0, -lip)])
-  return parts
-}
-
-function sheen(frame: Frame, height: number, P: (p: Vec3) => Vec2): string {
-  const a = shift(frame, frame.wall)
-  const b = shift(frame, frame.free)
-  const p1 = add3(mix3(a, b, 0.18), v3(0, height * 0.18, 0))
-  const p2 = add3(mix3(a, b, 0.72), v3(0, height * 0.78, 0))
-  const A = P(p1)
-  const B = P(p2)
-  return `<line x1="${n(A.x)}" y1="${n(A.y)}" x2="${n(B.x)}" y2="${n(B.y)}" stroke="${sheet.sheen}" stroke-width="0.7" data-part="sheen"/>`
-}
-
-function drawBar(bar: BarSeg, P: (p: Vec3) => Vec2, scale: number, fill: string, stroke: string): string {
-  const a = P(bar.from)
-  const b = P(bar.to)
-  const width = Math.max(0.8, hardware.barDiameterMm * scale)
-  const dir = bar.dir
-  return `<g data-part="bar" data-angle="${bar.angle}" data-dx="${n(dir.x)}" data-dy="${n(dir.y)}" data-dz="${n(dir.z)}">
-    <line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${stroke}" stroke-width="${n(width)}" stroke-linecap="round"/>
-    <line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${fill}" stroke-width="${n(Math.max(0.35, width * 0.45))}" stroke-linecap="round"/>
-  </g>`
-}
-
-function barMeetsWall(bar: BarSeg, sketch: Sketch): boolean {
-  if (sketch.form !== "corner-swing") return false
-  const nearRight = Math.abs(bar.to.x - sketch.widthMm) < 12 && bar.to.z < 40
-  const nearBack = Math.abs(bar.to.z - sketch.depthMm) < 12 && bar.to.x < 40
-  return nearRight || nearBack
-}
-
-function drawWallPatch(bar: BarSeg, P: (p: Vec3) => Vec2, stroke: string): string {
-  const side = norm3(cross3(bar.dir, UP))
-  const half = hardware.barWallPatchMm / 2
-  const tall = Math.min(hardware.barWallPatchHeightMm, 90)
-  const beyond = add3(bar.to, mul3(bar.dir, 6))
-  const origin = add3(add3(beyond, mul3(side, -half)), v3(0, -tall + 36, 0))
-  const pts = quad(origin, side, UP, hardware.barWallPatchMm, tall).map(P)
-  return polygon(pts, "url(#hatch)", stroke, 0.28, "bar-wall")
-}
-
-function drawHinges(frame: Frame, sketch: Sketch, P: (p: Vec3) => Vec2, fill: string, stroke: string): string[] {
-  const count = hingeCount(sketch.heightMm, frame.widthMm)
-  const centers = hingeCenters(sketch.heightMm, count)
-  const pivot = hingePoint(frame)
-  const other = same(pivot, frame.wall) ? frame.free : frame.wall
-  const into = norm3(sub3(other, pivot))
-  const leaf = hardware.hingeLeafMm
-  return centers.map((y) => {
-    const base = shift(frame, add3(pivot, v3(0, y - leaf.tall / 2, 0)))
-    const pts = quad(base, into, UP, leaf.along, leaf.tall).map(P)
-    const barrelBase = shift(frame, add3(add3(pivot, mul3(into, -leaf.barrel / 2)), v3(0, y - leaf.tall / 2, 0)))
-    const barrel = quad(barrelBase, into, UP, leaf.barrel, leaf.tall).map(P)
-    return `<g data-part="hinge">${polygon(barrel, stroke, stroke, 0.2)}${polygon(pts, fill, stroke, 0.25)}</g>`
-  })
-}
-
-function drawOpening(frame: Frame, P: (p: Vec3) => Vec2): string {
-  const pts = openingPoints(frame).map(P)
-  if (pts.length < 2) return ""
-  const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${n(p.x)} ${n(p.y)}`).join(" ")
-  const tip = pts[pts.length - 1]
-  const prev = pts[pts.length - 2]
-  const label = frame.swing === "out" ? "наружу" : "внутрь"
-  const text = add2(tip, mul2(norm2(sub2(tip, prev)), 6))
-  return `<path d="${d}" fill="none" stroke="${sheet.ink}" stroke-width="0.35" data-part="opening" data-swing="${frame.swing}"/>
-    ${arrowHead(tip, sub2(tip, prev), drawing.dimArrowMm)}
-    <text x="${n(text.x)}" y="${n(text.y)}" font-size="2.6" fill="${sheet.muted}" text-anchor="middle">${esc(label)}</text>`
-}
-
-function drawSlideArrow(frame: Frame, sketch: Sketch, P: (p: Vec3) => Vec2): string {
-  const dir = slideSign(frame, sketch)
-  const mid = mix3(frame.wall, frame.free, 0.5)
-  const y = sketch.heightMm * 0.55
-  const len = Math.min(160, frame.widthMm * 0.45)
-  const a = shift(frame, add3(mid, v3((-dir * len) / 2, y, 0)))
-  const b = shift(frame, add3(mid, v3((dir * len) / 2, y, 0)))
-  const A = P(a)
-  const B = P(b)
-  return `<line x1="${n(A.x)}" y1="${n(A.y)}" x2="${n(B.x)}" y2="${n(B.y)}" stroke="${sheet.ink}" stroke-width="0.4" data-part="slide-arrow"/>${arrowHead(B, sub2(B, A), 2.4)}`
-}
-
-function drawHandle(
-  frame: Frame,
-  sketch: Sketch,
-  P: (p: Vec3) => Vec2,
-  scale: number,
-  fill: string,
-  stroke: string,
-): string {
-  const anchor = handleAnchor(frame)
-  const center = shift(frame, add3(anchor, v3(0, sketch.heightMm / 2, 0)))
-  if (sketch.handle.type === "knob" || sketch.handle.type === "square") {
-    const c = P(center)
-    const r = Math.max(2.1, (hardware.knobSizeMm / 2) * scale)
-    if (sketch.handle.type === "knob") {
-      return `<circle cx="${n(c.x)}" cy="${n(c.y)}" r="${n(r)}" fill="${fill}" stroke="${stroke}" stroke-width="0.3" data-part="handle" data-type="knob"/>`
-    }
-    const s = r * 1.7
-    return `<rect x="${n(c.x - s / 2)}" y="${n(c.y - s / 2)}" width="${n(s)}" height="${n(s)}" rx="0.6" fill="${fill}" stroke="${stroke}" stroke-width="0.3" data-part="handle" data-type="square"/>`
-  }
-  const length = clamp(sketch.handle.lengthMm, limits.handleLengthMm.min, limits.handleLengthMm.max)
-  const halfL = length / 2
-  const halfW = hardware.handleWidthMm / 2
-  const into = handleInto(frame)
-  const base = add3(center, add3(mul3(into, -halfW), v3(0, -halfL, 0)))
-  const pts = quad(base, into, UP, hardware.handleWidthMm, length).map(P)
-  const mark = polygon(pts, fill, stroke, 0.3, "handle", `data-type="bar" data-length="${length}"`)
-  const dim = dimension(
-    P(add3(center, v3(0, -halfL, 0))),
-    P(add3(center, v3(0, halfL, 0))),
-    String(length),
-    length,
-    7,
-  )
-  return mark + dim
-}
-
-function dimensions(sketch: Sketch, frames: Frame[], bars: BarSeg[], P: (p: Vec3) => Vec2): string[] {
-  const h = sketch.heightMm
-  const out: string[] = []
-  if (sketch.form === "corner-swing") {
-    const front = frames[1]
-    const side = frames[0]
-    out.push(
-      dimension(
-        P(v3(Math.min(front.wall.x, front.free.x), 0, 0)),
-        P(v3(Math.max(front.wall.x, front.free.x), 0, 0)),
-        String(sketch.widthMm),
-        sketch.widthMm,
-        drawing.dimOffsetMm,
-      ),
-    )
-    out.push(
-      dimension(
-        P(v3(sketch.widthMm, 0, 0)),
-        P(v3(sketch.widthMm, h, 0)),
-        String(h),
-        h,
-        drawing.dimOffsetMm + 1,
-      ),
-    )
-    out.push(
-      dimension(P(side.free), P(add3(side.wall, v3(0, 0, 0))), String(sketch.depthMm), sketch.depthMm, drawing.dimOffsetMm),
-    )
-  } else if (sketch.form === "walk-in") {
-    const frame = frames[0]
-    const x0 = Math.min(frame.wall.x, frame.free.x)
-    const x1 = Math.max(frame.wall.x, frame.free.x)
-    out.push(dimension(P(v3(x0, 0, 0)), P(v3(x1, 0, 0)), String(sketch.widthMm), sketch.widthMm, drawing.dimOffsetMm))
-    out.push(dimension(P(v3(x1, 0, 0)), P(v3(x1, h, 0)), String(h), h, drawing.dimOffsetMm))
-  } else {
-    out.push(dimension(P(v3(0, 0, 0)), P(v3(sketch.widthMm, 0, 0)), String(sketch.widthMm), sketch.widthMm, drawing.dimOffsetMm + 6))
-    out.push(
-      dimension(P(v3(sketch.widthMm, 0, 0)), P(v3(sketch.widthMm, h, 0)), String(h), h, drawing.dimOffsetMm),
-    )
-    let x = 0
-    const panels = sketch.sliding.panels.length ? sketch.sliding.panels : autoPanels(sketch)
-    for (const panel of panels) {
-      const x1 = x + panel.widthMm
-      out.push(dimension(P(v3(x, 0, 0)), P(v3(x1, 0, 0)), String(panel.widthMm), panel.widthMm, drawing.dimOffsetMm))
-      x = x1
-    }
-  }
-  for (const bar of bars) {
-    if (bar.angle !== 90) continue
-    const length = Math.round(dist3(bar.from, bar.to))
-    if (length === sketch.widthMm || length === sketch.depthMm) continue
-    out.push(dimension(P(bar.from), P(bar.to), String(length), length, 6))
-  }
-  return out
-}
-
-function titles(sketch: Sketch): string {
-  const caption = sheetCaption(sketch)
-  return `<text x="16" y="16" font-size="${drawing.titleMm}" font-weight="700" fill="${sheet.ink}">Эскиз</text>
-    <text x="16" y="22" font-size="${drawing.subtitleMm}" font-weight="600" fill="${sheet.ink}">${esc(formTitle(sketch))}</text>
-    <text x="16" y="27.2" font-size="${drawing.captionMm}" fill="${sheet.muted}">${esc(sizeLine(sketch))}</text>
-    <text x="16" y="32.4" font-size="2.45" fill="${sheet.muted}">${esc(caption)}</text>
-    <text x="${sheet.widthMm - 16}" y="${sheet.heightMm - 12}" font-size="${drawing.noteMm}" fill="${sheet.muted}" text-anchor="end">Размеры в миллиметрах</text>`
-}
-
-function openingPoints(frame: Frame): Vec3[] {
-  if (frame.role !== "door" || !frame.hingeSide || !frame.swing) return []
-  const hinge = hingePoint(frame)
-  const edge = same(hinge, frame.wall) ? frame.free : frame.wall
-  const closed = norm3(sub3(edge, hinge))
-  const out = frame.swing === "out" ? frame.outward : mul3(frame.outward, -1)
-  const reach = hardware.openingReachMm
-  const steps = 12
-  const max = (hardware.openingArcDeg * Math.PI) / 180
-  const pts: Vec3[] = []
-  const y = 70
-  for (let i = 0; i <= steps; i++) {
-    const t = (max * i) / steps
-    const p = add3(edge, add3(mul3(out, Math.sin(t) * reach), mul3(closed, (Math.cos(t) - 1) * reach * 0.35)))
-    pts.push(add3(p, v3(0, y, 0)))
-  }
+  for (const bar of model.bars) pts.push(bar.a, bar.b)
+  for (const fit of model.fittings) pts.push(fit.at)
   return pts
 }
 
-function slideSign(frame: Frame, sketch: Sketch): number {
-  const { position, movingCount, doorSide, slideDirection } = sketch.sliding
-  const mid = (frame.wall.x + frame.free.x) / 2
-  if (movingCount === 2 && position === "centre") return mid < sketch.widthMm / 2 ? -1 : 1
-  if (position === "side") return doorSide === "left" ? 1 : -1
-  return slideDirection === "right" ? 1 : -1
+function frame(): string {
+  const i = style.frameInsetMm
+  return `<rect x="${i}" y="${i}" width="${sheet.widthMm - i * 2}" height="${sheet.heightMm - i * 2}" fill="none" stroke="${style.frameColor}" stroke-width="${style.frameStroke}"/>`
 }
 
-function handleAnchor(frame: Frame): Vec3 {
-  if (frame.handleAt === "center") return mix3(frame.wall, frame.free, 0.5)
-  const edge = handlePoint(frame)
-  const other = same(edge, frame.wall) ? frame.free : frame.wall
-  return add3(edge, mul3(norm3(sub3(other, edge)), hardware.handleInsetMm))
+function header(sketch: Sketch): string {
+  const front = sketch.front.panels.reduce((s, p) => s + p.width, 0)
+  const depth = sketch.return?.panels[0]?.width
+  let title = "Glass Art   ·   Душевая перегородка"
+  if (sketch.layout === "L") title += ` Г-образная 90°   ·   ${front}×${depth}×${sketch.height}`
+  else if (sketch.layout === "walkin") title += ` Walk-in   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.height}`
+  else title += ` Раздвижная в линию   ·   ${slidingOverall(sketch) ?? 0}×${sketch.height}`
+  const sub = `Фронтальная косоугольная (кабинетная) проекция   ·   сокращение глубины 1:2   ·   размеры по стеклу, мм   ·   принято: стекло ${sketch.glass.thickness} мм`
+  return `${text(sheet.widthMm / 2, 13.2, title, style.titlePt, style.frameColor, `font-weight="700"`)}
+  ${text(sheet.widthMm / 2, 18.4, sub, style.subtitlePt, style.muted)}
+  <line x1="12" y1="21.6" x2="${sheet.widthMm - 12}" y2="21.6" stroke="${style.frameColor}" stroke-width="${style.ruleStroke}"/>`
 }
 
-function handleInto(frame: Frame): Vec3 {
-  if (frame.handleAt === "center") return norm3(sub3(frame.free, frame.wall))
-  const edge = handlePoint(frame)
-  const other = same(edge, frame.wall) ? frame.free : frame.wall
-  return norm3(sub3(other, edge))
-}
-
-function dimension(a: Vec2, b: Vec2, label: string, value: number, offset: number): string {
-  const delta = sub2(b, a)
-  const len = Math.hypot(delta.x, delta.y) || 1
-  const ux = delta.x / len
-  const uy = delta.y / len
-  let nx = -uy
-  let ny = ux
-  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-  const center = { x: sheet.widthMm / 2, y: sheet.heightMm / 2 + 10 }
-  const plus = { x: mid.x + nx, y: mid.y + ny }
-  const minus = { x: mid.x - nx, y: mid.y - ny }
-  if (dist2(minus, center) > dist2(plus, center)) {
-    nx = -nx
-    ny = -ny
+function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean): string {
+  const h = model.height
+  const t = style.thicknessVisualMm
+  const face = [pane.a, pane.b, { ...pane.b, z: h }, { ...pane.a, z: h }].map(svgP)
+  const fill = pane.kind === "door" || pane.kind === "sliding" ? style.glassDoor : style.glass
+  const bits = [poly(face, fill, style.edge, pane.kind === "fixed" && isReturn ? 0.3 : style.doorStroke, `data-part="glass" data-kind="${pane.kind}"`)]
+  if (isReturn) {
+    const sign = model.depthSign
+    const far = pane.b
+    const edge = [
+      far,
+      { x: far.x + sign * t, y: far.y, z: 0 },
+      { x: far.x + sign * t, y: far.y, z: h },
+      { ...far, z: h },
+    ].map(svgP)
+    const top = [
+      { ...pane.a, z: h },
+      { ...pane.b, z: h },
+      { x: pane.b.x + sign * t, y: pane.b.y, z: h },
+      { x: pane.a.x + sign * t, y: pane.a.y, z: h },
+    ].map(svgP)
+    bits.push(poly(edge, style.glassEdge, style.edge, 0.28))
+    bits.push(poly(top, style.glassTop, style.edge, 0.28))
   }
-  const a2 = { x: a.x + nx * offset, y: a.y + ny * offset }
-  const b2 = { x: b.x + nx * offset, y: b.y + ny * offset }
-  const gap = 1.1
-  const ext = 1.5
-  const a1 = { x: a.x + nx * gap, y: a.y + ny * gap }
-  const b1 = { x: b.x + nx * gap, y: b.y + ny * gap }
-  const a3 = { x: a2.x + nx * ext, y: a2.y + ny * ext }
-  const b3 = { x: b2.x + nx * ext, y: b2.y + ny * ext }
-  const text = clampText({
-    x: (a2.x + b2.x) / 2 + nx * 2.6,
-    y: (a2.y + b2.y) / 2 + ny * 1.2 + 1.1,
-  })
-  return `<g data-part="dim" data-value="${value}">
-    <line x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${sheet.dim}" stroke-width="0.18"/>
-    <line x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${sheet.dim}" stroke-width="0.18"/>
-    <line x1="${n(a2.x)}" y1="${n(a2.y)}" x2="${n(b2.x)}" y2="${n(b2.y)}" stroke="${sheet.dim}" stroke-width="0.22"/>
-    ${arrowHead(a2, { x: ux, y: uy }, drawing.dimArrowMm)}
-    ${arrowHead(b2, { x: -ux, y: -uy }, drawing.dimArrowMm)}
-    <text x="${n(text.x)}" y="${n(text.y)}" font-size="${drawing.dimTextMm}" fill="${sheet.ink}" text-anchor="middle">${esc(label)}</text>
+  return bits.join("\n")
+}
+
+function profileStrip(a: P2, b: P2): string {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy) || 1
+  const nx = (-dy / len) * 3.2
+  const ny = (dx / len) * 3.2
+  const pts = [
+    { x: a.x - nx * 0.15, y: a.y - ny * 0.15 },
+    { x: b.x - nx * 0.15, y: b.y - ny * 0.15 },
+    { x: b.x + nx, y: b.y + ny },
+    { x: a.x + nx, y: a.y + ny },
+  ]
+  return poly(pts, "#4A545C", "#1A1A1A", 0.25, `data-part="profile"`)
+}
+
+function hatch(pts: P2[]): string {
+  const points = pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")
+  return `<polygon points="${points}" fill="${style.wallFill}" stroke="${style.wallEdge}" stroke-width="${style.wallStroke}" data-part="wall"/>
+  <polygon points="${points}" fill="url(#hatch)" stroke="none"/>`
+}
+
+function channel(a: P2, b: P2, part: string): string {
+  const y = a.y
+  return `<line data-part="${part}" x1="${n(a.x)}" y1="${n(y)}" x2="${n(b.x)}" y2="${n(y)}" stroke="${style.bar}" stroke-width="1.3"/>
+  <line x1="${n(a.x)}" y1="${n(y + 2.4)}" x2="${n(b.x)}" y2="${n(y + 2.4)}" stroke="${style.bar}" stroke-width="0.7"/>
+  <line x1="${n(a.x)}" y1="${n(y)}" x2="${n(a.x)}" y2="${n(y + 2.4)}" stroke="${style.bar}" stroke-width="0.7"/>
+  <line x1="${n(b.x)}" y1="${n(y)}" x2="${n(b.x)}" y2="${n(y + 2.4)}" stroke="${style.bar}" stroke-width="0.7"/>`
+}
+
+function dimension(aSvg: P2, bSvg: P2, label: string, offset: number): string {
+  const up = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
+  const down = (p: P2): P2 => ({ x: p.x, y: sheet.heightMm - p.y })
+  const a = up(aSvg)
+  const b = up(bSvg)
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy) || 1
+  const ux = dx / len
+  const uy = dy / len
+  const nx = -uy
+  const ny = ux
+  const shift = (p: P2, k: number): P2 => down({ x: p.x + nx * k, y: p.y + ny * k })
+  const a2 = shift(a, offset)
+  const b2 = shift(b, offset)
+  const sign = offset >= 0 ? 1 : -1
+  const a1 = shift(a, sign * 0.7)
+  const b1 = shift(b, sign * 0.7)
+  const a3 = shift(a, offset + sign * 1.4)
+  const b3 = shift(b, offset + sign * 1.4)
+  const mid = shift({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, offset)
+  const dir = { x: b2.x - a2.x, y: b2.y - a2.y }
+  return `<g data-part="dim" data-value="${label}">
+    <line x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
+    <line x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
+    <line x1="${n(a2.x)}" y1="${n(a2.y)}" x2="${n(b2.x)}" y2="${n(b2.y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    ${arrowHead(a2, { x: -dir.x, y: -dir.y }, style.dim)}
+    ${arrowHead(b2, dir, style.dim)}
+    ${text(mid.x, mid.y, label, label.length > 3 ? 8.4 : 9, style.dim)}
   </g>`
 }
 
-function arrowHead(tip: Vec2, dir: Vec2, size: number): string {
-  const u = norm2(dir)
-  const left = { x: -u.y, y: u.x }
-  const p2 = add2(tip, add2(mul2(u, -size), mul2(left, size * 0.38)))
-  const p3 = add2(tip, add2(mul2(u, -size), mul2(left, -size * 0.38)))
-  return `<polygon points="${n(tip.x)},${n(tip.y)} ${n(p2.x)},${n(p2.y)} ${n(p3.x)},${n(p3.y)}" fill="${sheet.ink}"/>`
+function arrowHead(tip: P2, dir: P2, color: string): string {
+  const len = Math.hypot(dir.x, dir.y) || 1
+  const ux = dir.x / len
+  const uy = dir.y / len
+  const s = 2.15
+  const w = 1.15
+  const bx = tip.x - ux * s
+  const by = tip.y - uy * s
+  const p2 = { x: bx + -uy * w, y: by + ux * w }
+  const p3 = { x: bx - -uy * w, y: by - ux * w }
+  return `<polygon points="${n(tip.x)},${n(tip.y)} ${n(p2.x)},${n(p2.y)} ${n(p3.x)},${n(p3.y)}" fill="${color}" stroke="${color}"/>`
 }
 
-function polygon(pts: Vec2[], fill: string, stroke: string, sw: number, part?: string, extra = ""): string {
-  const points = pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")
-  const attr = part ? ` data-part="${part}"` : ""
-  return `<polygon points="${points}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"${attr} ${extra}/>`
+function poly(pts: P2[], fill: string, stroke: string, sw: number, extra = ""): string {
+  return `<polygon points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="miter" ${extra}/>`
 }
 
-function quad(origin: Vec3, u: Vec3, v: Vec3, nu: number, nv: number): Vec3[] {
-  const uu = mul3(norm3(u), nu)
-  const vv = mul3(norm3(v), nv)
-  return [origin, add3(origin, uu), add3(add3(origin, uu), vv), add3(origin, vv)]
-}
-
-function prism(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Vec3[][] {
-  const p = (x: number, y: number, z: number) => v3(x, y, z)
-  return [
-    [p(x0, y0, z0), p(x1, y0, z0), p(x1, y1, z0), p(x0, y1, z0)],
-    [p(x0, y1, z0), p(x1, y1, z0), p(x1, y1, z1), p(x0, y1, z1)],
-    [p(x1, y0, z0), p(x1, y0, z1), p(x1, y1, z1), p(x1, y1, z0)],
-  ]
-}
-
-function shift(frame: Frame, p: Vec3): Vec3 {
-  return { x: p.x, y: p.y, z: p.z + frame.zShift }
-}
-
-function same(a: Vec3, b: Vec3): boolean {
-  return Math.abs(a.x - b.x) < 0.01 && Math.abs(a.z - b.z) < 0.01
-}
-
-function mix3(a: Vec3, b: Vec3, t: number): Vec3 {
-  return add3(mul3(a, 1 - t), mul3(b, t))
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
-}
-
-function clampText(p: Vec2): Vec2 {
-  return {
-    x: Math.min(sheet.widthMm - 7, Math.max(7, p.x)),
-    y: Math.min(sheet.heightMm - 8, Math.max(14, p.y)),
-  }
+function text(x: number, y: number, value: string, sizePt: number, color: string, extra = ""): string {
+  const mm = sizePt * 0.3528
+  return `<text x="${n(x)}" y="${n(y)}" font-size="${n(mm)}" fill="${color}" text-anchor="middle" dominant-baseline="middle" ${extra}>${esc(value)}</text>`
 }
 
 function n(v: number): string {
@@ -545,21 +325,4 @@ function n(v: number): string {
 
 function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-}
-
-function add2(a: Vec2, b: Vec2): Vec2 {
-  return { x: a.x + b.x, y: a.y + b.y }
-}
-function sub2(a: Vec2, b: Vec2): Vec2 {
-  return { x: a.x - b.x, y: a.y - b.y }
-}
-function mul2(a: Vec2, s: number): Vec2 {
-  return { x: a.x * s, y: a.y * s }
-}
-function norm2(a: Vec2): Vec2 {
-  const l = Math.hypot(a.x, a.y) || 1
-  return mul2(a, 1 / l)
-}
-function dist2(a: Vec2, b: Vec2): number {
-  return Math.hypot(a.x - b.x, a.y - b.y)
 }

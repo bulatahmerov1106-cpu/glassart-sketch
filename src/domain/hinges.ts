@@ -1,24 +1,25 @@
-import { hingeInsetMm, hingeRules } from "@/config"
+import { hinges } from "@/config"
 
-/** Число петель по правилам из config.ts. */
-export function hingeCount(heightMm: number, widthMm: number): number {
-  for (const rule of hingeRules) {
-    if (heightMm <= rule.maxHeightMm && widthMm <= rule.maxWidthMm) return rule.count
-  }
-  return hingeRules[hingeRules.length - 1]?.count ?? 2
+/**
+ * Авточисло петель [Б].
+ * n = 2; если ширина > 600, n += 1; если высота ≥ 2200, n = max(n, 3).
+ * Шире 600 и высота ≥ 2200 одновременно дают 3, не 4.
+ */
+export function autoHingeCount(doorWidthMm: number, heightMm: number): number {
+  let n = 2
+  if (doorWidthMm > hinges.widthStepMm) n += 1
+  if (heightMm >= hinges.heightMinThreeMm) n = Math.max(n, 3)
+  return n
 }
 
-/** Высоты центров петель от пола, мм. */
-export function hingeCenters(heightMm: number, count: number, inset = hingeInsetMm): number[] {
+/** Высоты центров петель от пола. Крайние — в 300 мм от кромок. */
+export function hingeZs(heightMm: number, count: number, offset: number = hinges.offsetFromEdgesMm): number[] {
   if (count <= 1) return [heightMm / 2]
-  const top = Math.min(inset, heightMm / 2 - 20)
-  const bottom = Math.min(inset, heightMm / 2 - 20)
-  const low = bottom
-  const high = heightMm - top
+  const low = offset
+  const high = heightMm - offset
   if (count === 2) return [low, high]
-  const ys: number[] = []
-  for (let i = 0; i < count; i++) {
-    ys.push(low + ((high - low) * i) / (count - 1))
-  }
-  return ys
+  if (count === 3) return [low, heightMm / 2, high]
+  const zs: number[] = []
+  for (let i = 0; i < count; i++) zs.push(low + ((high - low) * i) / (count - 1))
+  return zs
 }
