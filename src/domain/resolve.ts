@@ -52,7 +52,7 @@ export type Model = {
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
   dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[] }[]
-  extraLabels: { at: V3; text: string; dy?: number }[]
+  extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string }[]
   towel: Seg | null
   mark449: V3 | null
 }
@@ -673,19 +673,25 @@ function applyHandleList(
         bar = { type: vertical ? "vertical" : "horizontal", length, a: placed.grip.a, b: placed.grip.b, gripA: placed.grip.a, gripB: placed.grip.b }
       }
     }
-    pushHardwareDims(dims, placed.center, placed.lead, placed.axis)
+    const verticalBar = spec.type === "vertical" || (spec.type === "towel" && spec.orientation === "vertical")
+    pushHardwareDims(dims, placed.center, placed.lead, placed.axis, verticalBar ? { verticalLength: spec.length ?? handleLimits.defaultLength } : undefined)
     const modelName = spec.model?.trim()
     if (spec.type === "towel") {
       const orient = spec.orientation === "vertical" ? "vertical" : "horizontal"
       const length = spec.length ?? handleLimits.defaultLength
-      const above = placed.center.z + (orient === "horizontal" ? length / 2 : 40) + 80
-      const caption = modelName ? `ручка-полотенцесушитель ${modelName}` : "ручка-полотенцесушитель"
+      const above = placed.center.z + (orient === "horizontal" ? length / 2 : 40) + 70
       labels.push({
         at: placed.axis === "x" ? z0(placed.center.x, pane.a.y, above) : z0(pane.a.x, placed.center.y, above),
-        text: caption,
+        text: modelName ? `ручка-полотенцесушитель ${modelName}` : "ручка-полотенцесушитель",
+        lines: modelName ? ["ручка-полотенцесушитель", modelName] : ["ручка-полотенцесушитель"],
+        paneId: pane.id,
       })
     } else if (modelName) {
-      labels.push({ at: captionAt(placed.center, pane, { axis: placed.axis, value: placed.lead, into: placed.into }), text: modelName })
+      labels.push({
+        at: captionAt(placed.center, pane, { axis: placed.axis, value: placed.lead, into: placed.into }),
+        text: modelName,
+        paneId: pane.id,
+      })
     }
   }
   const handle: Model["handle"] = knobs.length && !bar
@@ -792,7 +798,9 @@ function annotateHardware(
     if (!door) return
     const center = mid(piece.a, piece.b)
     const lead = leadOf(door, fixedFor(door))
-    pushHardwareDims(dims, center, lead.value, lead.axis)
+    const vertical = Math.abs(piece.a.z - piece.b.z) > Math.abs((lead.axis === "x" ? piece.a.x : piece.a.y) - (lead.axis === "x" ? piece.b.x : piece.b.y)) + 1
+    const reach = Math.abs(piece.a.z - piece.b.z)
+    pushHardwareDims(dims, center, lead.value, lead.axis, vertical ? { verticalLength: reach } : undefined)
     if (name) labels.push({ at: captionAt(center, door, lead), text: name })
   })
 }
@@ -856,21 +864,27 @@ function heightClear(center: V3, lead: number, axis: "x" | "y"): V3 {
   return axis === "x" ? z0(mark, center.y, center.z * 0.5) : z0(center.x, mark, center.z * 0.5)
 }
 
-function pushHardwareDims(dims: Model["dims"], center: V3, lead: number, axis: "x" | "y") {
+function pushHardwareDims(dims: Model["dims"], center: V3, lead: number, axis: "x" | "y", bar?: { verticalLength: number }) {
   const along = Math.abs((axis === "x" ? center.x : center.y) - lead)
   const height = Math.round(center.z)
+  const short = along < 140
   dims.push({
     a: z0(center.x, center.y, 0),
     b: z0(center.x, center.y, center.z),
     text: String(height),
-    offset: axis === "y" ? 20 : 8,
+    offset: axis === "y" ? 22 : (short ? 18 : 8),
     along: axis === "x" ? 0.24 : 0.4,
     avoid: [heightClear(center, lead, axis)],
   })
   if (along < 1) return
+  let z = center.z
+  if (bar) {
+    const below = center.z - bar.verticalLength / 2 - 70
+    z = below >= 90 ? below : center.z + bar.verticalLength / 2 + 70
+  }
   dims.push(axis === "x"
-    ? { a: z0(lead, center.y, center.z), b: z0(center.x, center.y, center.z), text: String(Math.round(along)), offset: 9 }
-    : { a: z0(center.x, lead, center.z), b: z0(center.x, center.y, center.z), text: String(Math.round(along)), offset: 16 })
+    ? { a: z0(lead, center.y, z), b: z0(center.x, center.y, z), text: String(Math.round(along)), offset: short ? 4 : 9 }
+    : { a: z0(center.x, lead, z), b: z0(center.x, center.y, z), text: String(Math.round(along)), offset: short ? 4 : 16 })
 }
 
 function slideBar(door: Pane, fixed: Pane | undefined, edge: number, z: number, length: number, type: "horizontal" | "vertical"): Seg {

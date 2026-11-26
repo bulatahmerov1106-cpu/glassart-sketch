@@ -16,7 +16,7 @@ import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./d
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
-import { graphicClashes, overlappingTexts, renderSheet } from "./draw/svg"
+import { dimensionConflicts, graphicClashes, overlappingTexts, renderSheet, textBoxes } from "./draw/svg"
 
 test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", () => {
   const svg = renderSheet(exampleL970)
@@ -437,6 +437,51 @@ test("центр подписи стекла лежит внутри его по
   }
 })
 
+test("подписи ручек целиком внутри своего стекла", () => {
+  const towel = structuredClone(exampleSlideSide)
+  towel.handles = [
+    { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
+    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+  ]
+  for (const sketch of [towel, exampleL970, exampleCorner900, exampleSlideSide]) {
+    const svg = renderSheet(sketch)
+    const polys = glassById(svg)
+    for (const match of svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
+      if (!match[1].includes('data-part="handle-label"')) continue
+      const id = /data-id="([^"]+)"/.exec(match[1])?.[1] ?? ""
+      const poly = polys.get(id)
+      assert.ok(poly, `${id} нет стекла`)
+      const box = textBoxes(svg).find((item) => item.text === match[2].trim())
+      assert.ok(box, match[2])
+      const margin = 1.2
+      const corners = [
+        [box!.x - margin, box!.y - margin],
+        [box!.x + box!.w + margin, box!.y - margin],
+        [box!.x + box!.w + margin, box!.y + box!.h + margin],
+        [box!.x - margin, box!.y + box!.h + margin],
+      ]
+      for (const [x, y] of corners) {
+        assert.ok(pointInPolygon(x, y, poly!), `${sketch.layout} «${match[2].trim()}» выходит за стекло`)
+      }
+    }
+  }
+})
+
+function glassById(svg: string): Map<string, { x: number; y: number }[]> {
+  const polys = new Map<string, { x: number; y: number }[]>()
+  for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
+    if (!match[1].includes('data-part="glass"')) continue
+    const id = /data-id="([^"]+)"/.exec(match[1])?.[1]
+    const raw = /points="([^"]+)"/.exec(match[1])?.[1] ?? ""
+    if (!id) continue
+    polys.set(id, raw.trim().split(/\s+/).map((pair) => {
+      const [x, y] = pair.split(",").map(Number)
+      return { x, y }
+    }))
+  }
+  return polys
+}
+
 function pointInPolygon(x: number, y: number, poly: { x: number; y: number }[]): boolean {
   let inside = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -462,9 +507,23 @@ test("выноски ручки и полотенцесушителя, без п
   assert.ok(words.includes("1000"))
   assert.ok(words.includes("60"))
   assert.ok(words.includes("R 620"))
-  assert.ok(words.some((word) => word.includes("ручка-полотенцесушитель W Paterno 470")))
+  assert.ok(words.includes("ручка-полотенцесушитель"))
+  assert.ok(words.includes("W Paterno 470"))
+  assert.equal(dimensionConflicts(svg).length, 0, dimensionConflicts(svg).join("; "))
   assert.equal(validate(sketch).length, 0)
   assert.equal(graphicClashes(svg).length, 0)
+})
+
+test("размерные линии не пересекаются и не заходят на стену", () => {
+  const towel = structuredClone(exampleSlideSide)
+  towel.handles = [
+    { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
+    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+  ]
+  for (const sketch of [towel, exampleL970, exampleWalk, exampleCorner900, exampleSlideSide, exampleSlideDoorLeft]) {
+    const hits = dimensionConflicts(renderSheet(sketch))
+    assert.deepEqual(hits, [], hits.join("; "))
+  }
 })
 
 test("короткая выноска не пересекает стрелку и ручку", () => {

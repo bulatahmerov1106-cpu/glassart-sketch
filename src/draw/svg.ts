@@ -172,8 +172,12 @@ export function renderSheet(sketch: Sketch): string {
   for (const extra of model.extraLabels) {
     const p = svgP(extra.at)
     const preferred = { x: p.x, y: p.y - (extra.dy ?? 0) }
-    const placed = nudgeLabel(preferred, extra.text, 8, parts, preferred)
-    parts.push(text(placed.x, placed.y, extra.text, 8, style.barDark, `data-part="label"`))
+    const lines = extra.lines?.length ? extra.lines : [extra.text]
+    const glass = extra.paneId ? polygonById(parts, extra.paneId) : null
+    const placed = placeCaption(preferred, lines, glass, parts)
+    parts.push(textBlock(placed.spot.x, placed.spot.y, lines, placed.size, style.barDark, extra.paneId
+      ? `data-part="handle-label" data-id="${extra.paneId}"`
+      : `data-part="label"`))
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" data-part="sheet" data-layout="${sketch.layout}" viewBox="0 0 ${sheet.widthMm} ${sheet.heightMm}" width="100%" height="100%" font-family="Liberation Sans, Arial, sans-serif">
@@ -278,7 +282,7 @@ function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => 
   const fill = pane.kind === "door" || pane.kind === "sliding" ? style.glassDoor : style.glass
   const stroke = pane.kind === "sliding" ? 0.62 : pane.kind === "fixed" && isReturn ? 0.3 : style.doorStroke
   const through = model.track ? ` fill-opacity="0.58"` : ""
-  const bits = [poly(face, fill, style.edge, stroke, `data-part="glass" data-kind="${pane.kind}" data-pane="${paneId(pane, index)}"${through}`)]
+  const bits = [poly(face, fill, style.edge, stroke, `data-part="glass" data-kind="${pane.kind}" data-pane="${paneId(pane, index)}" data-id="${pane.id}"${through}`)]
   if (isReturn) {
     const sign = model.depthSign
     const far = pane.b
@@ -389,24 +393,30 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   if (span < textW + 2.4) {
     const snx = nx
     const sny = -ny
-    const out = 7
-    const tipA = { x: a2.x - dirx * out, y: a2.y - diry * out }
-    const tipB = { x: b2.x + dirx * out, y: b2.y + diry * out }
+    const kept = retreatFromWalls(a2.x, a2.y, b2.x, b2.y, occupied.join("\n"))
+    const spanX = kept.x2 - kept.x1
+    const spanY = kept.y2 - kept.y1
+    const keptLen = Math.hypot(spanX, spanY) || 1
+    const kx = spanX / keptLen
+    const ky = spanY / keptLen
+    const inset = Math.min(1.1, keptLen * 0.18)
+    const tipA = { x: kept.x1 + kx * inset, y: kept.y1 + ky * inset }
+    const tipB = { x: kept.x2 - kx * inset, y: kept.y2 - ky * inset }
     const plate = textSize(label, sizePt)
     const own = [
       `<line data-part="dim-ext" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}"/>`,
       `<line data-part="dim-ext" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}"/>`,
-      `<line data-part="dim-line" x1="${n(tipA.x)}" y1="${n(tipA.y)}" x2="${n(tipB.x)}" y2="${n(tipB.y)}"/>`,
-      arrowHead(tipA, { x: dirx, y: diry }, style.dim),
-      arrowHead(tipB, { x: -dirx, y: -diry }, style.dim),
+      `<line data-part="dim-line" x1="${n(kept.x1)}" y1="${n(kept.y1)}" x2="${n(kept.x2)}" y2="${n(kept.y2)}"/>`,
+      arrowHead(tipA, { x: -kx, y: -ky }, style.dim),
+      arrowHead(tipB, { x: kx, y: ky }, style.dim),
     ]
     const side = clearCallout(mid, dirx, diry, snx, sny, plate, [...occupied, ...own])
     return `<g data-part="dim" data-value="${label}">
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
-    <line data-part="dim-line" data-dim-value="${label}" x1="${n(tipA.x)}" y1="${n(tipA.y)}" x2="${n(tipB.x)}" y2="${n(tipB.y)}" stroke="${style.dim}" stroke-width="0.18"/>
-    ${arrowHead(tipA, { x: dirx, y: diry }, style.dim)}
-    ${arrowHead(tipB, { x: -dirx, y: -diry }, style.dim)}
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(kept.x1)}" y1="${n(kept.y1)}" x2="${n(kept.x2)}" y2="${n(kept.y2)}" stroke="${style.dim}" stroke-width="0.18"/>
+    ${arrowHead(tipA, { x: -kx, y: -ky }, style.dim)}
+    ${arrowHead(tipB, { x: kx, y: ky }, style.dim)}
     <rect data-part="dim-back" x="${n(side.x - plate.w / 2 - 0.9)}" y="${n(side.y - plate.h / 2 - 0.6)}" width="${n(plate.w + 1.8)}" height="${n(plate.h + 1.2)}" fill="#ffffff"/>
     ${text(side.x, side.y, label, sizePt, style.dim)}
   </g>`
@@ -436,7 +446,8 @@ function clearCallout(mid: P2, dirx: number, diry: number, snx: number, sny: num
         const spot = { x: mid.x + dirx * along + snx * lift * sign, y: mid.y + diry * along + sny * lift * sign }
         const box = { x: spot.x - plate.w / 2, y: spot.y - plate.h / 2, w: plate.w, h: plate.h }
         const hits = graphicHits(markup.join("\n"), box)
-        const score = hits.length + (hits.includes("стрелка") || hits.includes("ручка") ? 8 : 0)
+        const onWall = boxHitsPolygons(markup.join("\n"), box, "wall")
+        const score = hits.length + (hits.includes("стрелка") || hits.includes("ручка") ? 8 : 0) + (onWall ? 12 : 0)
         if (score < bestScore) {
           best = spot
           bestScore = score
@@ -446,6 +457,21 @@ function clearCallout(mid: P2, dirx: number, diry: number, snx: number, sny: num
     }
   }
   return best
+}
+
+function retreatFromWalls(x1: number, y1: number, x2: number, y2: number, markup: string): { x1: number; y1: number; x2: number; y2: number } {
+  const walls = polygonsOf(markup, "wall")
+  if (!walls.length) return { x1, y1, x2, y2 }
+  const at = (t: number) => ({ x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t })
+  const inside = (t: number) => walls.some((wall) => pointInPoly(at(t).x, at(t).y, wall))
+  let t0 = 0
+  let t1 = 1
+  for (let i = 0; i < 8 && inside(t0); i++) t0 += 0.08
+  for (let i = 0; i < 8 && inside(t1); i++) t1 -= 0.08
+  if (t0 >= t1 - 0.2) return { x1, y1, x2, y2 }
+  const a = at(t0)
+  const b = at(t1)
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y }
 }
 
 function arrowHead(tip: P2, dir: P2, color: string): string {
@@ -463,6 +489,87 @@ function arrowHead(tip: P2, dir: P2, color: string): string {
 
 function poly(pts: P2[], fill: string, stroke: string, sw: number, extra = ""): string {
   return `<polygon points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="miter" ${extra}/>`
+}
+
+function polygonById(markup: string[], id: string): P2[] | null {
+  for (const part of markup) {
+    if (!part.includes('data-part="glass"') || !part.includes(`data-id="${id}"`)) continue
+    const raw = /points="([^"]+)"/.exec(part)?.[1]
+    if (!raw) continue
+    return pointList(raw)
+  }
+  return null
+}
+
+function placeCaption(prefer: P2, lines: string[], glass: P2[] | null, markup: string[]): { spot: P2; size: number } {
+  if (!glass) return { spot: nudgeLabel(prefer, lines[0] ?? "", 8, markup, prefer), size: 8 }
+  for (const size of [8, 7, 6]) {
+    const block = blockSize(lines, size)
+    const spots = captionSpots(prefer, glass, block.w, block.h)
+    for (const spot of spots) {
+      const box = { x: spot.x - block.w / 2, y: spot.y - block.h / 2, w: block.w, h: block.h }
+      if (graphicHits(markup.join("\n"), box).length === 0 && !boxHitsPolygons(markup.join("\n"), box, "wall")) return { spot, size }
+    }
+    if (spots.length) return { spot: spots[0], size }
+  }
+  return { spot: prefer, size: 7 }
+}
+
+function captionSpots(prefer: P2, glass: P2[] | null, w: number, h: number): P2[] {
+  const margin = 1.8
+  const fits = (spot: P2) => !glass || boxInsidePolygon(glass, spot, w, h, margin)
+  const spots: P2[] = []
+  if (fits(prefer)) spots.push(prefer)
+  if (!glass?.length) return spots.length ? spots : [prefer]
+  const cx = glass.reduce((sum, p) => sum + p.x, 0) / glass.length
+  const cy = glass.reduce((sum, p) => sum + p.y, 0) / glass.length
+  for (const t of [0.2, 0.4, 0.65, 1]) {
+    const spot = { x: prefer.x + (cx - prefer.x) * t, y: prefer.y + (cy - prefer.y) * t }
+    if (fits(spot)) spots.push(spot)
+  }
+  for (const dy of [-8, 8, -14, 14]) {
+    const spot = { x: cx, y: cy + dy }
+    if (fits(spot)) spots.push(spot)
+  }
+  return spots
+}
+
+function blockSize(lines: string[], sizePt: number): { w: number; h: number } {
+  const heights = lines.map((line) => textSize(line, sizePt))
+  return {
+    w: Math.max(...heights.map((item) => item.w)),
+    h: heights.reduce((sum, item) => sum + item.h, 0),
+  }
+}
+
+function boxInsidePolygon(poly: P2[], spot: P2, w: number, h: number, margin: number): boolean {
+  const corners = [
+    { x: spot.x - w / 2 - margin, y: spot.y - h / 2 - margin },
+    { x: spot.x + w / 2 + margin, y: spot.y - h / 2 - margin },
+    { x: spot.x + w / 2 + margin, y: spot.y + h / 2 + margin },
+    { x: spot.x - w / 2 - margin, y: spot.y + h / 2 + margin },
+  ]
+  return corners.every((corner) => pointInPoly(corner.x, corner.y, poly))
+}
+
+function pointInPoly(x: number, y: number, poly: P2[]): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]
+    const b = poly[j]
+    const cross = (a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y + 0.00001) + a.x
+    if (cross) inside = !inside
+  }
+  return inside
+}
+
+function textBlock(x: number, y: number, lines: string[], sizePt: number, color: string, extra: string): string {
+  const block = blockSize(lines, sizePt)
+  return lines.map((line, index) => {
+    const lineH = textSize(line, sizePt).h
+    const ly = y - block.h / 2 + lineH / 2 + index * lineH
+    return text(x, ly, line, sizePt, color, `${extra} data-block="1"`)
+  }).join("\n")
 }
 
 function text(x: number, y: number, value: string, sizePt: number, color: string, extra = ""): string {
@@ -621,6 +728,69 @@ export function graphicClashes(svg: string): string[] {
     for (const what of found) clashes.push(`${box.text} × ${what}`)
   }
   return clashes
+}
+
+function boxHitsPolygons(svg: string, box: Box, part: string): boolean {
+  const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 }
+  for (const poly of polygonsOf(svg, part)) {
+    if (pointInPoly(center.x, center.y, poly)) return true
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]
+      const b = poly[(i + 1) % poly.length]
+      if (segmentHitsBox(a.x, a.y, b.x, b.y, box)) return true
+    }
+  }
+  return false
+}
+
+function polygonsOf(svg: string, part: string): P2[][] {
+  const found: P2[][] = []
+  for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
+    if (!match[1].includes(`data-part="${part}"`)) continue
+    const raw = /points="([^"]+)"/.exec(match[1])?.[1]
+    if (raw) found.push(pointList(raw))
+  }
+  return found
+}
+
+/** Размерные линии не пересекают друг друга и не заходят на стену. Стрелки тоже не на стене. */
+export function dimensionConflicts(svg: string): string[] {
+  const lines = [...svg.matchAll(/<line\b([^>]*)\/>/g)]
+    .filter((match) => /data-part="dim-line"/.test(match[1]))
+    .map((match) => ({
+      value: /data-dim-value="([^"]+)"/.exec(match[1])?.[1] ?? "",
+      x1: attrNum(match[1], "x1"),
+      y1: attrNum(match[1], "y1"),
+      x2: attrNum(match[1], "x2"),
+      y2: attrNum(match[1], "y2"),
+    }))
+  const hits: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[i].value === lines[j].value) continue
+      const a = lines[i]
+      const b = lines[j]
+      if (segmentsCross(a.x1, a.y1, a.x2, a.y2, b.x1, b.y1, b.x2, b.y2)) hits.push(`${a.value} × ${b.value}`)
+    }
+  }
+  const walls = polygonsOf(svg, "wall")
+  for (const line of lines) {
+    if (segmentHitsPolygons(line.x1, line.y1, line.x2, line.y2, walls)) hits.push(`${line.value} × стена`)
+  }
+  for (const arrow of polygonsOf(svg, "arrow")) {
+    const cx = arrow.reduce((sum, point) => sum + point.x, 0) / arrow.length
+    const cy = arrow.reduce((sum, point) => sum + point.y, 0) / arrow.length
+    if (walls.some((wall) => pointInPoly(cx, cy, wall))) hits.push("стрелка × стена")
+  }
+  return [...new Set(hits)]
+}
+
+function segmentHitsPolygons(x1: number, y1: number, x2: number, y2: number, polys: P2[][]): boolean {
+  if (polys.some((poly) => pointInPoly(x1, y1, poly) || pointInPoly(x2, y2, poly))) return true
+  return polys.some((poly) => poly.some((point, index) => {
+    const next = poly[(index + 1) % poly.length]
+    return segmentsCross(x1, y1, x2, y2, point.x, point.y, next.x, next.y)
+  }))
 }
 
 function quadraticPoints(a: P2, c: P2, b: P2): P2[] {
