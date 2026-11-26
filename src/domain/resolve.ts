@@ -390,7 +390,7 @@ function resolveSlide(sketch: Sketch): Model {
       labelAt: z0(x0 + width / 2, 0, h * 0.38),
     })
   }
-  const pushSliding = (x0: number, glass: number, planeY = -32) => {
+  const pushSliding = (x0: number, glass: number, planeY = 32) => {
     panes.push({
       kind: "sliding",
       role: "front",
@@ -541,11 +541,11 @@ function resolveCorner(sketch: Sketch): Model {
   panes.push({
     kind: "sliding",
     role: "front",
-    a: z0(0, -doorForward, 0),
-    b: z0(frontGlass.door, -doorForward, 0),
+    a: z0(0, doorForward, 0),
+    b: z0(frontGlass.door, doorForward, 0),
     width: frontGlass.door,
     label: `раздвижная ${trimNum(frontGlass.door)}`,
-    labelAt: z0(frontGlass.door * 0.62, -doorForward, h * 0.34),
+    labelAt: z0(frontGlass.door * 0.62, doorForward, h * 0.34),
   })
   panes.push({
     kind: "fixed",
@@ -583,8 +583,8 @@ function resolveCorner(sketch: Sketch): Model {
 
   const arrows: Seg[] = [
     {
-      a: z0(frontGlass.door * 0.35, -doorForward, h * 0.68),
-      b: z0(frontGlass.door * 0.35 + Math.min(180, frontGlass.door * 0.35), -doorForward, h * 0.68),
+      a: z0(frontGlass.door * 0.35, doorForward, h * 0.68),
+      b: z0(frontGlass.door * 0.35 + Math.min(180, frontGlass.door * 0.35), doorForward, h * 0.68),
     },
     {
       a: z0(doorForward, sideGlass.door * 0.35, h * 0.68),

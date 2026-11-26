@@ -43,9 +43,14 @@ export function renderSheet(sketch: Sketch): string {
   const returns = model.panes.filter((p) => p.role === "return" && p.kind !== "sliding")
   const fronts = model.panes.filter((p) => p.role === "front" && p.kind !== "sliding")
   const moving = model.panes.filter((p) => p.kind === "sliding")
+  for (const pane of moving) parts.push(paneFaces(pane, model, svgP, pane.role === "return"))
   for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true))
   for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false))
-  for (const pane of moving) parts.push(paneFaces(pane, model, svgP, pane.role === "return"))
+  for (const edge of hiddenDoorEdges(model)) {
+    const a = svgP(edge.a)
+    const b = svgP(edge.b)
+    parts.push(`<line data-part="hidden-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.45" stroke-dasharray="1.3 0.9"/>`)
+  }
   if (model.joint) {
     const a = svgP(model.joint.a)
     const b = svgP(model.joint.b)
@@ -224,6 +229,35 @@ function header(sketch: Sketch): string {
   return `${text(sheet.widthMm / 2, 13.2, title, style.titlePt, style.frameColor, `font-weight="700" data-role="header"`)}
   ${text(sheet.widthMm / 2, 18.4, sub, style.subtitlePt, style.muted, `data-role="header"`)}
   <line data-part="header-rule" x1="12" y1="21.6" x2="${sheet.widthMm - 12}" y2="21.6" stroke="${style.frameColor}" stroke-width="${style.ruleStroke}"/>`
+}
+
+/** Край двери, который уходит под глухое в зоне нахлёста. */
+function hiddenDoorEdges(model: Model): { a: V3; b: V3 }[] {
+  const edges: { a: V3; b: V3 }[] = []
+  const height = model.height
+  const fixedOf = (role: "front" | "return") => model.panes.filter((pane) => pane.kind === "fixed" && pane.role === role)
+  for (const door of model.panes.filter((pane) => pane.kind === "sliding")) {
+    for (const fixed of fixedOf(door.role)) {
+      if (door.role === "front") {
+        const y = door.a.y
+        for (const x of [door.a.x, door.b.x]) {
+          if (x > fixed.a.x + 1 && x < fixed.b.x - 1) edges.push({ a: { x, y, z: 0 }, b: { x, y, z: height } })
+        }
+        const x0 = Math.max(door.a.x, fixed.a.x)
+        const x1 = Math.min(door.b.x, fixed.b.x)
+        if (x1 - x0 > 1) edges.push({ a: { x: x0, y, z: height }, b: { x: x1, y, z: height } })
+      } else {
+        const x = door.a.x
+        for (const y of [door.a.y, door.b.y]) {
+          if (y > fixed.a.y + 1 && y < fixed.b.y - 1) edges.push({ a: { x, y, z: 0 }, b: { x, y, z: height } })
+        }
+        const y0 = Math.max(door.a.y, fixed.a.y)
+        const y1 = Math.min(door.b.y, fixed.b.y)
+        if (y1 - y0 > 1) edges.push({ a: { x, y: y0, z: height }, b: { x, y: y1, z: height } })
+      }
+    }
+  }
+  return edges
 }
 
 function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean): string {

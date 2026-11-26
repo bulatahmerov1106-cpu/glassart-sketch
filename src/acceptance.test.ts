@@ -187,8 +187,31 @@ test("подписи не пересекаются с текстом, петля
     assert.ok(moving && fixed)
     const overlap = Math.min(moving.b.x, fixed.b.x) - Math.max(moving.a.x, fixed.a.x)
     assert.ok(Math.abs(overlap - 40) < 1, sketch.slide?.fixed_side)
-    assert.ok(moving.a.y < fixed.a.y)
+    assert.ok(moving.a.y > fixed.a.y)
   }
+})
+
+test("в зоне нахлёста глухое отрисовано поверх двери", () => {
+  for (const sketch of [exampleSlideSide, exampleSlideDoorLeft, exampleCorner900]) {
+    const svg = renderSheet(sketch)
+    const kinds = [...svg.matchAll(/data-kind="(sliding|fixed)"/g)].map((match) => match[1])
+    const lastDoor = kinds.lastIndexOf("sliding")
+    const firstFixed = kinds.indexOf("fixed")
+    assert.ok(lastDoor >= 0 && firstFixed > lastDoor, sketch.layout)
+    assert.match(svg, /data-part="hidden-edge"/)
+    assert.match(svg, /data-part="hidden-edge"[^>]*stroke-dasharray/)
+  }
+  const side = resolve(exampleSlideSide)
+  const door = side.panes.find((pane) => pane.kind === "sliding")
+  const fixed = side.panes.find((pane) => pane.kind === "fixed")
+  assert.ok(door && fixed && door.a.y > fixed.a.y)
+  const corner = resolve(exampleCorner900)
+  const frontDoor = corner.panes.find((pane) => pane.kind === "sliding" && pane.role === "front")
+  const frontFixed = corner.panes.find((pane) => pane.kind === "fixed" && pane.role === "front")
+  const sideDoor = corner.panes.find((pane) => pane.kind === "sliding" && pane.role === "return")
+  const sideFixed = corner.panes.find((pane) => pane.kind === "fixed" && pane.role === "return")
+  assert.ok(frontDoor && frontFixed && frontDoor.a.y > frontFixed.a.y)
+  assert.ok(sideDoor && sideFixed && sideDoor.a.x > sideFixed.a.x)
 })
 
 test("AC-15 только 2D, без теней", () => {
