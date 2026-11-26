@@ -467,6 +467,36 @@ test("подписи ручек целиком внутри своего сте�
   }
 })
 
+function attr(attrs: string, name: string): number {
+  return Number(new RegExp(`${name}="([^"]+)"`).exec(attrs)?.[1])
+}
+
+function knobClearance(svg: string): number[] {
+  const glasses = glassById(svg)
+  const gaps: number[] = []
+  for (const match of svg.matchAll(/<circle\b([^>]*)\/>/g)) {
+    if (!/data-type="knob"/.test(match[1])) continue
+    const id = /data-id="([^"]+)"/.exec(match[1])?.[1] ?? ""
+    const poly = glasses.get(id)
+    if (!poly) continue
+    const cx = attr(match[1], "cx")
+    const cy = attr(match[1], "cy")
+    const r = attr(match[1], "r")
+    let min = Infinity
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]
+      const b = poly[(i + 1) % poly.length]
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const len2 = dx * dx + dy * dy || 1
+      const t = Math.max(0, Math.min(1, ((cx - a.x) * dx + (cy - a.y) * dy) / len2))
+      min = Math.min(min, Math.hypot(a.x + dx * t - cx, a.y + dy * t - cy))
+    }
+    gaps.push(min - r)
+  }
+  return gaps
+}
+
 function glassById(svg: string): Map<string, { x: number; y: number }[]> {
   const polys = new Map<string, { x: number; y: number }[]>()
   for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
@@ -520,9 +550,19 @@ test("размерные линии и стрелки не пересекают 
   assert.deepEqual(hits, [], hits.join("; "))
   const outside = hardwareOutside(svg)
   assert.deepEqual(outside, [], outside.join("; "))
-  assert.match(svg, /data-depth="side"/)
-  assert.match(svg, /120 от края/)
-  assert.equal((svg.match(/data-shelf="1"/g) ?? []).length, 1)
+  assert.equal(svg.includes("от края"), false)
+  assert.equal((svg.match(/data-shelf="1"/g) ?? []).length, 0)
+  assert.equal((svg.match(/<ellipse\b/g) ?? []).length, 0)
+  const gaps = knobClearance(svg)
+  assert.ok(gaps.length >= 2, "обе кнопки")
+  for (const gap of gaps) assert.ok(gap >= 1.7, `зазор ${gap.toFixed(2)} мм`)
+  const jointX = attr([...svg.matchAll(/<line\b([^>]*)\/>/g)].find((match) => /data-part="joint"/.test(match[1]))?.[1] ?? "", "x1")
+  const sideKnob = [...svg.matchAll(/<circle\b([^>]*)\/>/g)].find((match) => /data-type="knob"/.test(match[1]) && /return-door/.test(match[1]))
+  assert.ok(sideKnob)
+  const jointGap = jointX - (attr(sideKnob![1], "cx") + attr(sideKnob![1], "r"))
+  assert.ok(jointGap >= 1.5, `зазор до стыка ${jointGap.toFixed(2)} мм`)
+  const sideArrow = [...svg.matchAll(/<line\b([^>]*)\/>/g)].find((match) => /data-part="slide-arrow"/.test(match[1]) && Math.abs(attr(match[1], "y1") - attr(match[1], "y2")) < 0.4)
+  assert.ok(sideArrow, "стрелка боковой двери горизонтальная")
   const model = resolve(exampleCorner900)
   assert.equal(model.handle?.type, "knob")
   if (model.handle?.type === "knob") {

@@ -85,15 +85,25 @@ export function renderSheet(sketch: Sketch): string {
     )
   }
 
+  let sideKnobPaper: P2 | null = null
+  let frontKnobPaper: P2 | null = null
+  let sideCornerX: number | null = null
   if (model.handle?.type === "knob") {
-    for (const at of model.handle.at) {
-      const host = knobHost(at, model.panes)
-      const p = svgP(at)
-      const id = host ? ` data-id="${host.id}"` : ""
-      if (host?.role === "return") {
-        parts.push(sideKnob(p, model.depthSign, host.id, polygonById(parts, host.id)))
+    const drawn = model.handle.at.map((at) => ({ at, host: knobHost(at, model.panes), p: svgP(at) }))
+    const frontKnob = drawn.find((knob) => knob.host?.role !== "return")
+    for (const knob of drawn) {
+      const id = knob.host ? ` data-id="${knob.host.id}"` : ""
+      if (knob.host?.role === "return") {
+        const glass = polygonById(parts, knob.host.id)
+        const joint = parts.find((part) => part.includes('data-part="joint"'))
+        const jointX = joint ? Number(/x1="([^"]+)"/.exec(joint)?.[1]) : null
+        const spot = sideCircleCenter(glass, frontKnob?.p.y ?? knob.p.y, jointX)
+        sideKnobPaper = spot
+        sideCornerX = glass ? Math.max(...glass.map((point) => point.x)) : knob.p.x
+        parts.push(`<circle data-part="handle" data-type="knob"${id} cx="${n(spot.x)}" cy="${n(spot.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
       } else {
-        parts.push(`<circle data-part="handle" data-type="knob"${id} cx="${n(p.x)}" cy="${n(p.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
+        frontKnobPaper = knob.p
+        parts.push(`<circle data-part="handle" data-type="knob"${id} cx="${n(knob.p.x)}" cy="${n(knob.p.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
       }
     }
   }
@@ -156,6 +166,22 @@ export function renderSheet(sketch: Sketch): string {
     )
   }
   for (const dim of model.dims) {
+    if (dim.shelf && sideKnobPaper && sideCornerX != null) {
+      const joint = parts.find((part) => part.includes('data-part="joint"'))
+      const jointX = joint ? Number(/x1="([^"]+)"/.exec(joint)?.[1]) : null
+      const caption = flatOffsetDim(sideCornerX, sideKnobPaper.x, sideKnobPaper.y + 4.2 + 26, dim.text)
+      parts.push(caption.markup)
+      if (jointX != null) openJoint(parts, jointX, caption.top, caption.bottom)
+      continue
+    }
+    if (dim.knobAt && sketch.layout === "corner_slide") {
+      const knob = dim.knobAt.y < 80 ? frontKnobPaper : sideKnobPaper
+      if (knob) {
+        const floor = Math.max(...["front-door", "return-door"].flatMap((id) => (polygonById(parts, id) ?? []).map((point) => point.y)))
+        parts.push(paperHeightDim(knob, floor, dim.text, dim.knobAt.y < 80 ? 1 : -1))
+        continue
+      }
+    }
     const avoid = [...(dim.avoidHinges ? model.hinges.map(svgP) : []), ...(dim.avoid ?? []).map(svgP)]
     parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts, dim.clearRadius, dim.knobAt ? svgP(dim.knobAt) : undefined, dim.shelf, dim.beside))
   }
@@ -395,9 +421,6 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   const span = Math.hypot(b2.x - a2.x, b2.y - a2.y) || 1
   const dirx = (b2.x - a2.x) / span
   const diry = (b2.y - a2.y) / span
-  if (shelf) {
-    return slopeShelf(a2, b2, dirx, diry, label, sizePt)
-  }
   const t = Math.min(0.86, Math.max(0.14, along))
   const mid = { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t }
   if (!shelf && span < textW + 6) {
@@ -486,15 +509,90 @@ function knobHost(at: V3, panes: Model["panes"]): Model["panes"][number] | undef
   })
 }
 
-function sideKnob(center: P2, depthSign: -1 | 1, paneId: string, glass: P2[] | null): string {
-  const vx = depthSign * projection.k * COS
-  const vy = -projection.k * SIN
-  const angle = Math.atan2(vy, vx)
-  let radius = 4.2
-  const fit = (value: number) => ellipseInside(glass, center, value * projection.k, value, angle)
-  while (radius > 1.4 && !fit(radius)) radius -= 0.15
-  const rx = radius * projection.k
-  return `<ellipse data-part="handle" data-type="knob" data-depth="side" data-id="${paneId}" cx="${n(center.x)}" cy="${n(center.y)}" rx="${n(rx)}" ry="${n(radius)}" transform="rotate(${n(angle * 180 / Math.PI)} ${n(center.x)} ${n(center.y)})" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`
+function sideCircleCenter(glass: P2[] | null, cy: number, jointX: number | null): P2 {
+  if (!glass?.length) return { x: 0, y: cy }
+  const left = Math.min(...glass.map((point) => point.x))
+  const right = Math.max(...glass.map((point) => point.x))
+  const radius = 4.2
+  let best = (left + right) / 2
+  let bestGap = -Infinity
+  for (let cx = left + radius + 0.4; cx <= right - radius - 0.4; cx += 0.05) {
+    let gap = Infinity
+    for (let i = 0; i < glass.length; i++) {
+      const a = glass[i]
+      const b = glass[(i + 1) % glass.length]
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const len2 = dx * dx + dy * dy || 1
+      const t = Math.max(0, Math.min(1, ((cx - a.x) * dx + (cy - a.y) * dy) / len2))
+      gap = Math.min(gap, Math.hypot(a.x + dx * t - cx, a.y + dy * t - cy) - radius)
+    }
+    if (jointX != null) gap = Math.min(gap, Math.abs(jointX - cx) - radius)
+    if (gap > bestGap) {
+      bestGap = gap
+      best = cx
+    }
+  }
+  return { x: best, y: cy }
+}
+
+function paperHeightDim(knob: P2, floorY: number, label: string, side: 1 | -1): string {
+  const radius = 4.2
+  const x = knob.x + side * (radius + 9)
+  const top = knob.y
+  const bottom = floorY
+  const sizePt = 9
+  const plate = textSize(label, sizePt)
+  const mid = top + 16
+  const gap = plate.h / 2 + 0.7
+  const rim = knob.x + side * radius
+  return `<g data-part="dim" data-value="${label}">
+    <line data-part="dim-ext" data-dim-value="${label}" x1="${n(rim)}" y1="${n(knob.y)}" x2="${n(x)}" y2="${n(knob.y)}" stroke="${style.dim}" stroke-width="0.16" stroke-dasharray="1.15 0.75"/>
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(x)}" y1="${n(top)}" x2="${n(x)}" y2="${n(mid - gap)}" stroke="${style.dim}" stroke-width="0.18"/>
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(x)}" y1="${n(mid + gap)}" x2="${n(x)}" y2="${n(bottom)}" stroke="${style.dim}" stroke-width="0.18"/>
+    ${arrowHead({ x, y: top }, { x: 0, y: -1 }, style.dim)}
+    ${arrowHead({ x, y: bottom }, { x: 0, y: 1 }, style.dim)}
+    <rect data-part="dim-back" x="${n(x - plate.w / 2 - 0.4)}" y="${n(mid - plate.h / 2 - 0.3)}" width="${n(plate.w + 0.8)}" height="${n(plate.h + 0.6)}" fill="#ffffff"/>
+    ${text(x, mid, label, sizePt, style.dim)}
+  </g>`
+}
+
+function flatOffsetDim(edgeX: number, knobX: number, y: number, label: string): { markup: string; top: number; bottom: number } {
+  const x1 = Math.min(edgeX, knobX)
+  const x2 = Math.max(edgeX, knobX)
+  const sizePt = 9
+  const plate = textSize(label, sizePt)
+  const mid = { x: (x1 + x2) / 2, y: y + plate.h / 2 + 1.6 }
+  const top = mid.y - plate.h / 2 - 0.6
+  const bottom = mid.y + plate.h / 2 + 0.6
+  return {
+    top,
+    bottom,
+    markup: `<g data-part="dim" data-value="${label}">
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(x1)}" y1="${n(y)}" x2="${n(x2)}" y2="${n(y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    ${arrowHead({ x: x1, y }, { x: -1, y: 0 }, style.dim, 0.62)}
+    ${arrowHead({ x: x2, y }, { x: 1, y: 0 }, style.dim, 0.62)}
+    <rect data-part="dim-back" x="${n(mid.x - plate.w / 2 - 0.5)}" y="${n(top)}" width="${n(plate.w + 1)}" height="${n(bottom - top)}" fill="#ffffff"/>
+    ${text(mid.x, mid.y, label, sizePt, style.dim)}
+  </g>`,
+  }
+}
+
+function openJoint(parts: string[], x: number, top: number, bottom: number): void {
+  const index = parts.findIndex((part) => part.includes('data-part="joint"'))
+  if (index < 0) return
+  const line = parts[index]
+  const y1 = Number(/y1="([^"]+)"/.exec(line)?.[1])
+  const y2 = Number(/y2="([^"]+)"/.exec(line)?.[1])
+  const lo = Math.min(y1, y2)
+  const hi = Math.max(y1, y2)
+  const base = `stroke="${style.edge}" stroke-width="${style.jointStroke}" data-part="joint"`
+  parts.splice(
+    index,
+    1,
+    `<line x1="${n(x)}" y1="${n(lo)}" x2="${n(x)}" y2="${n(top)}" ${base}/>`,
+    `<line x1="${n(x)}" y1="${n(bottom)}" x2="${n(x)}" y2="${n(hi)}" ${base}/>`,
+  )
 }
 
 function ellipsePoints(center: P2, rx: number, ry: number, angle: number, pad = 0): P2[] {
@@ -508,35 +606,6 @@ function ellipsePoints(center: P2, rx: number, ry: number, angle: number, pad = 
     points.push({ x: center.x + lx * cos - ly * sin, y: center.y + lx * sin + ly * cos })
   }
   return points
-}
-
-function ellipseInside(glass: P2[] | null, center: P2, rx: number, ry: number, angle: number): boolean {
-  if (!glass) return true
-  return ellipsePoints(center, rx, ry, angle, 0.35).every((point) => pointInPoly(point.x, point.y, glass))
-}
-
-function slopeShelf(a2: P2, b2: P2, dirx: number, diry: number, label: string, sizePt: number): string {
-  const nx = -diry
-  const ny = dirx
-  const up = ny < 0 ? 1 : -1
-  const tick = (p: P2) => ({ x: p.x + nx * up * 2.6, y: p.y + ny * up * 2.6 })
-  const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 }
-  const lift = { x: mid.x + nx * up * 11, y: mid.y + ny * up * 11 }
-  const shelf = { x: lift.x + 10, y: lift.y - 4 }
-  const caption = `${label} от края`
-  const plate = textSize(caption, sizePt)
-  const textAt = { x: shelf.x + plate.w / 2 - 11, y: shelf.y - plate.h / 2 - 1.4 }
-  const ext = (p: P2, q: P2) =>
-    `<line data-part="dim-ext" data-dim-value="${label}" x1="${n(p.x)}" y1="${n(p.y)}" x2="${n(q.x)}" y2="${n(q.y)}" stroke="${style.dim}" stroke-width="0.16"/>`
-  return `<g data-part="dim" data-value="${label}" data-shelf="1">
-    ${ext(a2, tick(a2))}
-    ${ext(b2, tick(b2))}
-    <line data-part="dim-line" data-dim-value="${label}" x1="${n(a2.x)}" y1="${n(a2.y)}" x2="${n(b2.x)}" y2="${n(b2.y)}" stroke="${style.dim}" stroke-width="0.18"/>
-    <line data-part="dim-line" data-dim-value="${label}" x1="${n(mid.x)}" y1="${n(mid.y)}" x2="${n(lift.x)}" y2="${n(lift.y)}" stroke="${style.dim}" stroke-width="0.18"/>
-    <line data-part="dim-line" data-dim-value="${label}" x1="${n(lift.x)}" y1="${n(lift.y)}" x2="${n(shelf.x)}" y2="${n(shelf.y)}" stroke="${style.dim}" stroke-width="0.18"/>
-    <rect data-part="dim-back" x="${n(textAt.x - plate.w / 2 - 0.6)}" y="${n(textAt.y - plate.h / 2 - 0.4)}" width="${n(plate.w + 1.2)}" height="${n(plate.h + 0.8)}" fill="#ffffff"/>
-    ${text(textAt.x, textAt.y, caption, sizePt, style.dim)}
-  </g>`
 }
 
 function knobLeader(knob: P2, tip: P2, label: string): string {
@@ -562,12 +631,12 @@ function retreatFromWalls(x1: number, y1: number, x2: number, y2: number, markup
   return { x1: a.x, y1: a.y, x2: b.x, y2: b.y }
 }
 
-function arrowHead(tip: P2, dir: P2, color: string): string {
+function arrowHead(tip: P2, dir: P2, color: string, scale = 1): string {
   const len = Math.hypot(dir.x, dir.y) || 1
   const ux = dir.x / len
   const uy = dir.y / len
-  const s = 2.15
-  const w = 1.15
+  const s = 2.15 * scale
+  const w = 1.15 * scale
   const bx = tip.x - ux * s
   const by = tip.y - uy * s
   const p2 = { x: bx + -uy * w, y: by + ux * w }

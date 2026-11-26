@@ -564,7 +564,7 @@ function resolveCorner(sketch: Sketch): Model {
     b: z0(doorForward, sideGlass.door, 0),
     width: sideGlass.door,
     label: `ширина двери ${trimNum(sideGlass.door)}`,
-    labelAt: z0(doorForward, sideGlass.door * 0.78, h * 0.18),
+    labelAt: z0(doorForward, sideGlass.door * 0.5, h * 0.64),
   })
 
   const rail = railFrame(h)
@@ -580,14 +580,18 @@ function resolveCorner(sketch: Sketch): Model {
   const uProfile = uOn ? { a: z0(0, 0, -22), b: z0(frontW, 0, -22) } : null
   const returnUProfile = uOn ? { a: z0(0, 0, -22), b: z0(0, sideW, -22) } : null
 
+  const sideRun = Math.min(160, sideGlass.door * 0.34)
+  const sideY0 = sideGlass.door * 0.48
+  const sideZ0 = h * 0.8
+  const sideZ1 = sideZ0 - projection.k * Math.sin((projection.angleDeg * Math.PI) / 180) * sideRun
   const arrows: Seg[] = [
     {
       a: z0(frontGlass.door * 0.35, doorForward, h * 0.68),
       b: z0(frontGlass.door * 0.35 + Math.min(180, frontGlass.door * 0.35), doorForward, h * 0.68),
     },
     {
-      a: z0(doorForward, sideGlass.door * 0.35, h * 0.68),
-      b: z0(doorForward, sideGlass.door * 0.35 + Math.min(180, sideGlass.door * 0.35), h * 0.68),
+      a: z0(doorForward, sideY0, sideZ0),
+      b: z0(doorForward, sideY0 + sideRun, sideZ1),
     },
   ]
 
