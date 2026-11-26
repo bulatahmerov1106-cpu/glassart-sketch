@@ -16,7 +16,7 @@ import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./d
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
-import { dimensionConflicts, graphicClashes, hardwareConflicts, hardwareOutside, overlappingTexts, renderSheet, textBoxes } from "./draw/svg"
+import { arrowHeadConflicts, dimensionConflicts, graphicClashes, hardwareConflicts, hardwareOutside, overlappingTexts, renderSheet, textBoxes } from "./draw/svg"
 
 test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", () => {
   const svg = renderSheet(exampleL970)
@@ -597,6 +597,13 @@ test("размерные линии не пересекаются и не зах
   for (const sketch of [towel, exampleL970, exampleWalk, exampleCorner900, exampleSlideSide, exampleSlideDoorLeft]) {
     const hits = dimensionConflicts(renderSheet(sketch))
     assert.deepEqual(hits, [], hits.join("; "))
+  }
+})
+
+test("наконечники одного размера не перекрываются и не касаются фурнитуры", () => {
+  for (const item of examples) {
+    const hits = arrowHeadConflicts(renderSheet(item.sketch))
+    assert.deepEqual(hits, [], `${item.id}: ${hits.join("; ")}`)
   }
 })
 

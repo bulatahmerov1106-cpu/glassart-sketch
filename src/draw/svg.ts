@@ -423,6 +423,9 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   const diry = (b2.y - a2.y) / span
   const t = Math.min(0.86, Math.max(0.14, along))
   const mid = { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t }
+  if (!shelf && span < 2.15 * 2 + 2.2) {
+    return crampedDim(aSvg, bSvg, label, occupied)
+  }
   if (!shelf && span < textW + 6) {
     const snx = nx
     const sny = -ny
@@ -450,8 +453,8 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
     <line data-part="dim-line" data-dim-value="${label}" x1="${n(kept.x1)}" y1="${n(kept.y1)}" x2="${n(kept.x2)}" y2="${n(kept.y2)}" stroke="${style.dim}" stroke-width="0.18"/>
-    ${arrowHead(tipA, { x: -kx, y: -ky }, style.dim)}
-    ${arrowHead(tipB, { x: kx, y: ky }, style.dim)}
+    ${arrowHead(tipA, { x: -kx, y: -ky }, style.dim, 1, label)}
+    ${arrowHead(tipB, { x: kx, y: ky }, style.dim, 1, label)}
     <rect data-part="dim-back" x="${n(side.x - plate.w / 2 - 0.9)}" y="${n(side.y - plate.h / 2 - 0.6)}" width="${n(plate.w + 1.8)}" height="${n(plate.h + 1.2)}" fill="#ffffff"/>
     ${text(side.x, side.y, label, sizePt, style.dim)}
   </g>`
@@ -467,8 +470,8 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
     ${leader}
     ${dimLine(a2, gap1)}
     ${dimLine(gap2, b2)}
-    ${arrowHead(a2, { x: -dirx, y: -diry }, style.dim)}
-    ${arrowHead(b2, { x: dirx, y: diry }, style.dim)}
+    ${arrowHead(a2, { x: -dirx, y: -diry }, style.dim, 1, label)}
+    ${arrowHead(b2, { x: dirx, y: diry }, style.dim, 1, label)}
     <rect data-part="dim-back" x="${n(mid.x - textW / 2 - 0.4)}" y="${n(mid.y - fontMm * 0.72)}" width="${n(textW + 0.8)}" height="${n(fontMm * 1.44)}" fill="#ffffff"/>
     ${text(mid.x, mid.y, label, sizePt, style.dim)}
   </g>`
@@ -559,8 +562,8 @@ function paperHeightDim(knob: P2, floorY: number, label: string, side: 1 | -1): 
     <line data-part="dim-ext" data-dim-value="${label}" x1="${n(rim)}" y1="${n(knob.y)}" x2="${n(x)}" y2="${n(knob.y)}" stroke="${style.dim}" stroke-width="0.16" stroke-dasharray="1.15 0.75"/>
     <line data-part="dim-line" data-dim-value="${label}" x1="${n(x)}" y1="${n(top)}" x2="${n(x)}" y2="${n(mid - gap)}" stroke="${style.dim}" stroke-width="0.18"/>
     <line data-part="dim-line" data-dim-value="${label}" x1="${n(x)}" y1="${n(mid + gap)}" x2="${n(x)}" y2="${n(bottom)}" stroke="${style.dim}" stroke-width="0.18"/>
-    ${arrowHead({ x, y: top }, { x: 0, y: -1 }, style.dim)}
-    ${arrowHead({ x, y: bottom }, { x: 0, y: 1 }, style.dim)}
+    ${arrowHead({ x, y: top }, { x: 0, y: -1 }, style.dim, 1, label)}
+    ${arrowHead({ x, y: bottom }, { x: 0, y: 1 }, style.dim, 1, label)}
     <rect data-part="dim-back" x="${n(x - plate.w / 2 - 0.4)}" y="${n(mid - plate.h / 2 - 0.3)}" width="${n(plate.w + 0.8)}" height="${n(plate.h + 0.6)}" fill="#ffffff"/>
     ${text(x, mid, label, sizePt, style.dim)}
   </g>`
@@ -579,8 +582,8 @@ function flatOffsetDim(edgeX: number, knobX: number, y: number, label: string): 
     bottom,
     markup: `<g data-part="dim" data-value="${label}">
     <line data-part="dim-line" data-dim-value="${label}" x1="${n(x1)}" y1="${n(y)}" x2="${n(x2)}" y2="${n(y)}" stroke="${style.dim}" stroke-width="0.18"/>
-    ${arrowHead({ x: x1, y }, { x: -1, y: 0 }, style.dim, 0.62)}
-    ${arrowHead({ x: x2, y }, { x: 1, y: 0 }, style.dim, 0.62)}
+    ${arrowHead({ x: x1, y }, { x: -1, y: 0 }, style.dim, 0.62, label)}
+    ${arrowHead({ x: x2, y }, { x: 1, y: 0 }, style.dim, 0.62, label)}
     <rect data-part="dim-back" x="${n(mid.x - plate.w / 2 - 0.5)}" y="${n(top)}" width="${n(plate.w + 1)}" height="${n(bottom - top)}" fill="#ffffff"/>
     ${text(mid.x, mid.y, label, sizePt, style.dim)}
   </g>`,
@@ -640,7 +643,13 @@ function retreatFromWalls(x1: number, y1: number, x2: number, y2: number, markup
   return { x1: a.x, y1: a.y, x2: b.x, y2: b.y }
 }
 
-function arrowHead(tip: P2, dir: P2, color: string, scale = 1): string {
+function arrowHead(tip: P2, dir: P2, color: string, scale = 1, mark = ""): string {
+  const [p1, p2, p3] = arrowPoints(tip, dir, scale)
+  const tag = mark ? ` data-dim-value="${mark}"` : ""
+  return `<polygon data-part="arrow"${tag} points="${n(p1.x)},${n(p1.y)} ${n(p2.x)},${n(p2.y)} ${n(p3.x)},${n(p3.y)}" fill="${color}" stroke="${color}"/>`
+}
+
+function arrowPoints(tip: P2, dir: P2, scale = 1): [P2, P2, P2] {
   const len = Math.hypot(dir.x, dir.y) || 1
   const ux = dir.x / len
   const uy = dir.y / len
@@ -648,9 +657,123 @@ function arrowHead(tip: P2, dir: P2, color: string, scale = 1): string {
   const w = 1.15 * scale
   const bx = tip.x - ux * s
   const by = tip.y - uy * s
-  const p2 = { x: bx + -uy * w, y: by + ux * w }
-  const p3 = { x: bx - -uy * w, y: by - ux * w }
-  return `<polygon data-part="arrow" points="${n(tip.x)},${n(tip.y)} ${n(p2.x)},${n(p2.y)} ${n(p3.x)},${n(p3.y)}" fill="${color}" stroke="${color}"/>`
+  return [tip, { x: bx - uy * w, y: by + ux * w }, { x: bx + uy * w, y: by - ux * w }]
+}
+
+/** Короткий размер: выносные линии, размерная линия в стороне, стрелки снаружи остриями внутрь. */
+function crampedDim(a: P2, b: P2, label: string, occupied: string[]): string {
+  const horizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)
+  const sizePt = 9
+  const plate = textSize(label, sizePt)
+  const markup = occupied.join("\n")
+  const walls = polygonsOf(markup, "wall")
+  const glasses = polygonsOf(markup, "glass")
+  const knobs = [...markup.matchAll(/<circle\b([^>]*)\/>/g)]
+    .filter((match) => /data-type="knob"/.test(match[1]))
+    .map((match) => ({ x: attrNum(match[1], "cx"), y: attrNum(match[1], "cy"), r: attrNum(match[1], "r") }))
+  let p = a
+  let q = b
+  if (horizontal ? p.x > q.x : p.y > q.y) [p, q] = [q, p]
+  const drop = 9
+  const overrun = 1.2
+  const yLine = Math.max(p.y, q.y) + drop
+  const xLine = Math.max(p.x, q.x) + drop
+  const foot = (point: P2): P2 => (horizontal ? { x: point.x, y: yLine } : { x: xLine, y: point.y })
+  const startOf = (point: P2): P2 => {
+    const knob = knobs.find((item) => Math.hypot(item.x - point.x, item.y - point.y) <= item.r + 0.5)
+    if (!knob) return point
+    return horizontal
+      ? { x: point.x, y: Math.max(point.y, knob.y + knob.r + 0.7) }
+      : { x: Math.max(point.x, knob.x + knob.r + 0.7), y: point.y }
+  }
+  const endA = foot(p)
+  const endB = foot(q)
+  const ext = (from: P2, to: P2) =>
+    `<line data-part="dim-ext" data-dim-value="${label}" x1="${n(from.x)}" y1="${n(from.y)}" x2="${n(to.x)}" y2="${n(to.y)}" stroke="${style.dim}" stroke-width="0.16"/>`
+  const inward = horizontal ? { x: 1, y: 0 } : { x: 0, y: 1 }
+  const place = (tip: P2, into: P2) => settleArrow(tip, into, walls)
+  const left = place(endA, inward)
+  const right = place(endB, { x: -inward.x, y: -inward.y })
+  const baseOf = (arrow: { tip: P2; dir: P2; scale: number }) => {
+    const len = Math.hypot(arrow.dir.x, arrow.dir.y) || 1
+    return { x: arrow.tip.x - (arrow.dir.x / len) * 2.15 * arrow.scale, y: arrow.tip.y - (arrow.dir.y / len) * 2.15 * arrow.scale }
+  }
+  const bases = [baseOf(left), baseOf(right), endA, endB]
+  const kept = retreatFromWalls(
+    Math.min(...bases.map((point) => point.x)),
+    Math.min(...bases.map((point) => point.y)),
+    Math.max(...bases.map((point) => point.x)),
+    Math.max(...bases.map((point) => point.y)),
+    markup,
+  )
+  const lineA = horizontal ? { x: kept.x1, y: yLine } : { x: xLine, y: kept.y1 }
+  const lineB = horizontal ? { x: kept.x2, y: yLine } : { x: xLine, y: kept.y2 }
+  const mid = { x: (endA.x + endB.x) / 2, y: (endA.y + endB.y) / 2 }
+  const along = horizontal ? { x: 1, y: 0 } : { x: 0, y: 1 }
+  const labelAt = placeCrampedLabel(mid, along, horizontal, plate, markup, glasses)
+  const tail = horizontal ? { x: 0, y: overrun } : { x: overrun, y: 0 }
+  return `<g data-part="dim" data-value="${label}">
+    ${ext(startOf(p), { x: endA.x + tail.x, y: endA.y + tail.y })}
+    ${ext(startOf(q), { x: endB.x + tail.x, y: endB.y + tail.y })}
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(lineA.x)}" y1="${n(lineA.y)}" x2="${n(lineB.x)}" y2="${n(lineB.y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    ${arrowHead(left.tip, left.dir, style.dim, left.scale, label)}
+    ${arrowHead(right.tip, right.dir, style.dim, right.scale, label)}
+    <rect data-part="dim-back" x="${n(labelAt.x - plate.w / 2 - 0.6)}" y="${n(labelAt.y - plate.h / 2 - 0.4)}" width="${n(plate.w + 1.2)}" height="${n(plate.h + 0.8)}" fill="#ffffff"/>
+    ${text(labelAt.x, labelAt.y, label, sizePt, style.dim)}
+  </g>`
+}
+
+function settleArrow(tip: P2, inward: P2, walls: P2[][]): { tip: P2; dir: P2; scale: number } {
+  const clear = (point: P2) => {
+    let cursor = point
+    for (let step = 0; step < 14 && walls.some((wall) => pointInPoly(cursor.x, cursor.y, wall)); step++) {
+      cursor = { x: cursor.x + inward.x * 0.45, y: cursor.y + inward.y * 0.45 }
+    }
+    return cursor
+  }
+  const at = clear(tip)
+  const hits = (dir: P2, scale: number) => walls.length > 0 && arrowHitsWalls(arrowPoints(at, dir, scale), walls)
+  if (!hits(inward, 1)) return { tip: at, dir: inward, scale: 1 }
+  const flipped = { x: -inward.x, y: -inward.y }
+  if (!hits(flipped, 1)) return { tip: at, dir: flipped, scale: 1 }
+  for (const scale of [0.75, 0.55]) {
+    if (!hits(inward, scale)) return { tip: at, dir: inward, scale }
+    if (!hits(flipped, scale)) return { tip: at, dir: flipped, scale }
+  }
+  return { tip: at, dir: inward, scale: 0.55 }
+}
+
+function arrowHitsWalls(points: P2[], walls: P2[][]): boolean {
+  if (points.some((point) => walls.some((wall) => pointInPoly(point.x, point.y, wall)))) return true
+  return walls.some((wall) => wall.some((point, index) => {
+    const next = wall[(index + 1) % wall.length]
+    return points.some((start, i) => {
+      const end = points[(i + 1) % points.length]
+      return segmentsCross(start.x, start.y, end.x, end.y, point.x, point.y, next.x, next.y)
+    })
+  }))
+}
+
+function placeCrampedLabel(mid: P2, along: P2, horizontal: boolean, plate: { w: number; h: number }, markup: string, glasses: P2[][]): P2 {
+  const down = horizontal ? { x: 0, y: 1 } : { x: -1, y: 0 }
+  let best = { x: mid.x + down.x * (plate.h / 2 + 1.8), y: mid.y + down.y * (plate.h / 2 + 1.8) }
+  let bestScore = Number.POSITIVE_INFINITY
+  for (const lift of [plate.h / 2 + 1.8, plate.h / 2 + 4.2]) {
+    for (const shift of [0, 3, -3, 6, -6, 10, -10]) {
+      const spot = { x: mid.x + along.x * shift + down.x * lift, y: mid.y + along.y * shift + down.y * lift }
+      const box = { x: spot.x - plate.w / 2, y: spot.y - plate.h / 2, w: plate.w, h: plate.h }
+      const hits = graphicHits(markup, box)
+      const onWall = boxHitsPolygons(markup, box, "wall")
+      const onGlass = glasses.some((glass) => pointInPoly(spot.x, spot.y, glass))
+      const score = hits.length * 3 + (onWall ? 20 : 0) + (onGlass ? 0 : 6)
+      if (score < bestScore) {
+        best = spot
+        bestScore = score
+      }
+      if (score === 0) return spot
+    }
+  }
+  return best
 }
 
 function poly(pts: P2[], fill: string, stroke: string, sw: number, extra = ""): string {
@@ -1038,6 +1161,81 @@ function segmentHitsCircle(x1: number, y1: number, x2: number, y2: number, cx: n
   const len2 = dx * dx + dy * dy || 1
   const t = Math.max(0, Math.min(1, ((cx - x1) * dx + (cy - y1) * dy) / len2))
   return Math.hypot(x1 + dx * t - cx, y1 + dy * t - cy) < r
+}
+
+/** Наконечники одного размера не наезжают друг на друга и не касаются фурнитуры. */
+export function arrowHeadConflicts(svg: string): string[] {
+  const arrows: { value: string; points: P2[] }[] = []
+  const hits: string[] = []
+  for (const group of svg.matchAll(/<g data-part="dim"[^>]*>([\s\S]*?)<\/g>/g)) {
+    const value = /data-value="([^"]+)"/.exec(group[0])?.[1] ?? ""
+    const heads = [...group[1].matchAll(/<polygon\b([^>]*)\/>/g)]
+      .filter((match) => /data-part="arrow"/.test(match[1]))
+      .map((match) => pointList(/points="([^"]+)"/.exec(match[1])?.[1] ?? ""))
+    heads.forEach((points) => arrows.push({ value, points }))
+    for (let i = 0; i < heads.length; i++) {
+      for (let j = i + 1; j < heads.length; j++) {
+        if (polysTouch(heads[i], heads[j], 0.2)) hits.push(`${value}: стрелки`)
+      }
+    }
+  }
+  const hardware = hardwareShapes(svg)
+  for (const arrow of arrows) {
+    if (arrow.points.some((point) => hardware.circles.some((circle) => Math.hypot(point.x - circle.x, point.y - circle.y) < circle.r + 0.2))) {
+      hits.push(`${arrow.value}: стрелка × фурнитура`)
+    }
+    for (let i = 0; i < arrow.points.length; i++) {
+      const start = arrow.points[i]
+      const end = arrow.points[(i + 1) % arrow.points.length]
+      if (hardware.circles.some((circle) => segmentHitsCircle(start.x, start.y, end.x, end.y, circle.x, circle.y, circle.r + 0.2))) {
+        hits.push(`${arrow.value}: стрелка × фурнитура`)
+      }
+      if (hardware.lines.some((line) => segmentsCross(start.x, start.y, end.x, end.y, line.x1, line.y1, line.x2, line.y2)
+        || distToSegment(start.x, start.y, line.x1, line.y1, line.x2, line.y2) < 0.2)) {
+        hits.push(`${arrow.value}: стрелка × фурнитура`)
+      }
+    }
+  }
+  return [...new Set(hits)]
+}
+
+function hardwareShapes(svg: string): { circles: { x: number; y: number; r: number }[]; lines: { x1: number; y1: number; x2: number; y2: number }[] } {
+  const circles = [...svg.matchAll(/<circle\b([^>]*)\/>/g)]
+    .filter((match) => /data-part="(?:handle|roller)"/.test(match[1]))
+    .map((match) => ({ x: attrNum(match[1], "cx"), y: attrNum(match[1], "cy"), r: attrNum(match[1], "r") }))
+  const lines: { x1: number; y1: number; x2: number; y2: number }[] = []
+  for (const match of svg.matchAll(/<rect\b([^>]*)\/>/g)) {
+    if (!/data-part="(?:hinge|fitting|corner-joint)"/.test(match[1])) continue
+    const x = attrNum(match[1], "x")
+    const y = attrNum(match[1], "y")
+    const w = attrNum(match[1], "width")
+    const h = attrNum(match[1], "height")
+    lines.push({ x1: x, y1: y, x2: x + w, y2: y }, { x1: x + w, y1: y, x2: x + w, y2: y + h }, { x1: x + w, y1: y + h, x2: x, y2: y + h }, { x1: x, y1: y + h, x2: x, y2: y })
+  }
+  return { circles, lines }
+}
+
+function polysTouch(a: P2[], b: P2[], pad: number): boolean {
+  const near = (poly: P2[], point: P2) => pointInPoly(point.x, point.y, poly) || poly.some((start, index) => {
+    const end = poly[(index + 1) % poly.length]
+    return distToSegment(point.x, point.y, start.x, start.y, end.x, end.y) < pad
+  })
+  if (a.some((point) => near(b, point)) || b.some((point) => near(a, point))) return true
+  return a.some((start, index) => {
+    const end = a[(index + 1) % a.length]
+    return b.some((other, i) => {
+      const next = b[(i + 1) % b.length]
+      return segmentsCross(start.x, start.y, end.x, end.y, other.x, other.y, next.x, next.y)
+    })
+  })
+}
+
+function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const len2 = dx * dx + dy * dy || 1
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2))
+  return Math.hypot(x1 + dx * t - px, y1 + dy * t - py)
 }
 
 export function dimensionConflicts(svg: string): string[] {
