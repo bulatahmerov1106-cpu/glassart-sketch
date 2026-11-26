@@ -38,7 +38,10 @@ export type Model = {
   /** Квадраты в мм бумаги. */
   fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side" }[]
   cornerJoint: V3 | null
+  /** Задняя кромка трека: по ней стоят ролики. */
   track: Seg | null
+  /** Передняя кромка трека, сразу за стеклом. */
+  trackNear: Seg | null
   rollers: V3[]
   uProfile: Seg | null
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
@@ -230,6 +233,7 @@ function resolveL(sketch: Sketch): Model {
     fittings,
     cornerJoint,
     track: null,
+    trackNear: null,
     rollers: [],
     uProfile: null,
     altBottom: [],
@@ -362,7 +366,6 @@ function resolveSlide(sketch: Sketch): Model {
   const h = sketch.height
   const overlap = sketch.slide?.overlap_mm ?? slideCfg.overlap_mm
   const opening = sketch.slide?.opening ?? 0
-  const count = sketch.slide?.moving_count ?? 1
   const position = sketch.slide?.position ?? "side"
   const fixedSide = sketch.slide?.fixed_side ?? "left"
   const fixeds = sketch.front.panels.filter((p) => p.kind === "fixed")
@@ -392,7 +395,7 @@ function resolveSlide(sketch: Sketch): Model {
     })
   }
 
-  if (count === 1 && position === "side") {
+  if (position !== "center") {
     const fw = fixeds[0]?.width ?? 0
     const glass = opening + overlap
     if (fixedSide === "left") {
@@ -402,41 +405,22 @@ function resolveSlide(sketch: Sketch): Model {
       pushSliding(0, glass)
       pushFixed(opening, fw)
     }
-  } else if (count === 1 && position === "center") {
+  } else {
     const left = fixeds[0]?.width ?? 0
     const right = fixeds[1]?.width ?? 0
     const glass = opening + 2 * overlap
     pushFixed(0, left)
     pushSliding(left - overlap, glass)
     pushFixed(left + opening, right)
-  } else {
-    const shares = sharePair(sketch, opening)
-    const leftW = fixeds.length >= 1 && (sketch.slide?.fixed_edges === "left" || sketch.slide?.fixed_edges === "both" || (fixeds.length === 1 && fixedSide === "left") || fixeds.length >= 2)
-      ? fixeds[0].width
-      : 0
-    const rightW = sketch.slide?.fixed_edges === "both" || fixeds.length >= 2
-      ? fixeds[fixeds.length - 1].width
-      : sketch.slide?.fixed_edges === "right" || (fixeds.length === 1 && fixedSide === "right")
-        ? fixeds[0].width
-        : 0
-    const useLeft = leftW > 0 && !(fixeds.length === 1 && fixedSide === "right" && sketch.slide?.fixed_edges !== "both")
-    const fl = useLeft ? leftW : 0
-    const fr = rightW
-    if (fl) pushFixed(0, fl)
-    const glassL = shares[0] + overlap
-    const glassR = shares[1] + overlap
-    pushSliding(fl ? fl - overlap : 0, glassL, -28)
-    const rightOrigin = fr ? fl + opening - shares[1] : opening - glassR
-    pushSliding(rightOrigin, fr ? shares[1] + overlap : glassR, -46)
-    if (fr) pushFixed(fl + opening, fr)
   }
 
   const span = overall
-  const trackY = 0
-  const track: Seg = { a: z0(0, trackY, h + 36), b: z0(span, trackY, h + 36) }
+  const trackZ = h - slideCfg.trackBelowTopMm
+  const track: Seg = { a: z0(0, slideCfg.trackDepthMm, trackZ), b: z0(span, slideCfg.trackDepthMm, trackZ) }
+  const trackNear: Seg = { a: z0(0, slideCfg.trackFrontMm, trackZ), b: z0(span, slideCfg.trackFrontMm, trackZ) }
   const rollers = panes
     .filter((p) => p.kind === "sliding")
-    .map((p) => z0((p.a.x + p.b.x) / 2, p.a.y, h + 36))
+    .map((p) => z0((p.a.x + p.b.x) / 2, slideCfg.trackDepthMm, trackZ))
   const uOn = sketch.slide?.bottom_u_profile !== false
   const uProfile = uOn ? { a: z0(0, 0, -22), b: z0(span, 0, -22) } : null
   const altBottom: Model["altBottom"] = []
@@ -464,10 +448,9 @@ function resolveSlide(sketch: Sketch): Model {
   for (const p of sliding) {
     const midX = (p.a.x + p.b.x) / 2
     const len = Math.min(180, p.width * 0.35)
-    let sign = dir === "right" ? 1 : -1
-    if (dir === "inward" || count === 2) sign = midX < span / 2 ? 1 : -1
-    if (count === 1 && position === "side") sign = fixedSide === "left" ? -1 : 1
-    if (count === 1 && position === "center") sign = dir === "right" ? 1 : -1
+    const sign = position === "side"
+      ? (fixedSide === "left" ? -1 : 1)
+      : (dir === "right" ? 1 : -1)
     arrows.push({
       a: z0(midX - sign * len / 2, p.a.y, h * 0.68),
       b: z0(midX + sign * len / 2, p.a.y, h * 0.68),
@@ -520,6 +503,7 @@ function resolveSlide(sketch: Sketch): Model {
     fittings: [],
     dims,
     track,
+    trackNear,
     rollers,
     uProfile,
     altBottom,
@@ -532,13 +516,6 @@ function resolveSlide(sketch: Sketch): Model {
     ],
     mark449: null,
   })
-}
-
-function sharePair(sketch: Sketch, opening: number): [number, number] {
-  const shares = sketch.slide?.shares
-  if (Array.isArray(shares) && shares.length === 2) return [shares[0], shares[1]]
-  const half = Math.round(opening / 2)
-  return [half, opening - half]
 }
 
 function emptyRest(partial: Partial<Model> & Pick<Model, "depthSign" | "height" | "panes">): Model {
@@ -555,6 +532,7 @@ function emptyRest(partial: Partial<Model> & Pick<Model, "depthSign" | "height" 
     fittings: [],
     cornerJoint: null,
     track: null,
+    trackNear: null,
     rollers: [],
     uProfile: null,
     altBottom: [],
@@ -579,10 +557,6 @@ export function slidingGlassWidth(sketch: Sketch): number | null {
   if (sketch.layout !== "slide_line" || !sketch.slide) return null
   const overlap = sketch.slide.overlap_mm ?? slideCfg.overlap_mm
   const opening = sketch.slide.opening
-  if (sketch.slide.moving_count === 2) {
-    const [a] = sharePair(sketch, opening)
-    return a + overlap
-  }
   if (sketch.slide.position === "center") return opening + 2 * overlap
   return opening + overlap
 }

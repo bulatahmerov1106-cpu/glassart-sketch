@@ -1,13 +1,12 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { projection, sheet } from "./config"
+import { projection, sheet, slide } from "./config"
 import {
   exampleL970,
   exampleLMirror,
   exampleSlideCenter,
   exampleSlideSide,
-  exampleSlideTwo,
   exampleWalk,
   examples,
 } from "./domain/examples"
@@ -165,7 +164,7 @@ test("AC-13 зеркальная Г 1200×900", () => {
 
 test("AC-14 генерация примеров быстрее 3 с", () => {
   const started = Date.now()
-  for (const sketch of [exampleL970, exampleLMirror, exampleWalk, exampleSlideSide, exampleSlideCenter, exampleSlideTwo]) {
+  for (const sketch of [exampleL970, exampleLMirror, exampleWalk, exampleSlideSide, exampleSlideCenter]) {
     renderSheet(sketch)
   }
   assert.ok(Date.now() - started < 3000)
@@ -224,6 +223,13 @@ test("AC-17 раздвижная, 1 створка сбоку", () => {
   assert.match(svg, /data-part="track"/)
   assert.match(svg, /data-part="u-profile"/)
   assert.match(svg, /data-part="roller"/)
+  const side = resolve(exampleSlideSide)
+  assert.equal(side.panes.filter((pane) => pane.kind === "sliding").length, 1)
+  assert.ok(side.track)
+  assert.equal(side.track.a.y, slide.trackDepthMm)
+  assert.equal(side.track.a.z, exampleSlideSide.height - slide.trackBelowTopMm)
+  assert.ok(side.track.a.y > (side.trackNear?.a.y ?? 0))
+  assert.ok(side.rollers.every((roller) => roller.y === side.track!.a.y && roller.z === side.track!.a.z))
   assert.match(svg, /data-type="knob"/)
   assert.match(svg, /data-part="slide-arrow"/)
   assert.equal(svg.includes('data-part="hinge"'), false)
@@ -250,18 +256,13 @@ test("AC-19 без нижнего П-профиля низ как на учеб�
   assert.match(svg, /101-А|101-2/)
 })
 
-test("AC-20 две створки по 640, габарит 1200, ручки и стрелки навстречу", () => {
-  const model = resolve(exampleSlideTwo)
-  const sliding = model.panes.filter((pane) => pane.kind === "sliding")
-  assert.equal(sliding.length, 2)
-  assert.ok(sliding.every((pane) => pane.width === 640))
-  assert.equal(slidingOverall(exampleSlideTwo), 1200)
-  assert.equal(model.slideArrows.length, 2)
-  assert.ok(model.handle && model.handle.type === "knob" && model.handle.at.length === 2)
-  const left = model.slideArrows[0]
-  const right = model.slideArrows[1]
-  assert.ok(left.b.x > left.a.x)
-  assert.ok(right.b.x < right.a.x)
+test("AC-20 у раздвижной в линию только одна створка", () => {
+  assert.equal(examples.some((item) => item.id === "slide-two"), false)
+  assert.equal(resolve(exampleSlideSide).panes.filter((pane) => pane.kind === "sliding").length, 1)
+  assert.equal(resolve(exampleSlideCenter).panes.filter((pane) => pane.kind === "sliding").length, 1)
+  const two = structuredClone(exampleSlideSide)
+  two.slide = { ...two.slide!, moving_count: 2 as unknown as 1 }
+  assert.ok(validate(two).some((issue) => issue.code === "E-CFG"))
 })
 
 test("AC-21 скоба 200–500 строится, вне диапазона нет", () => {

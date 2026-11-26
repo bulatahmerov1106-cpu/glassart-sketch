@@ -24,6 +24,12 @@ export const slide = {
   overlap_mm: 40,
   /** Нижний П-профиль включён по умолчанию. */
   bottom_u_profile: true,
+  /** Трек ниже верхнего края стекла, мм мира. */
+  trackBelowTopMm: 50,
+  /** Задняя кромка трека в глубине, за плоскостью стекла, мм мира. */
+  trackDepthMm: 220,
+  /** Передняя кромка трека сразу за стеклом, мм мира. */
+  trackFrontMm: 16,
 } as const
 
 export const handleLimits = {

@@ -31,15 +31,13 @@ export type Sketch = {
     wall_far?: boolean
   }
   slide?: {
-    moving_count: 1 | 2
+    /** В линию — только одна створка. Две бывают у угловой, её в этой версии нет. */
+    moving_count: 1
     position?: "side" | "center"
     fixed_side?: Side
-    /** Глухие по краям при двух створках. */
-    fixed_edges?: "none" | "left" | "right" | "both"
     opening: number
     overlap_mm?: number
-    shares?: "equal" | [number, number]
-    direction: "left" | "right" | "inward"
+    direction: "left" | "right"
     system?: string
     kit?: string
     bottom_u_profile?: boolean

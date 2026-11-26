@@ -46,16 +46,12 @@ export function validate(sketch: Sketch): Issue[] {
     const slide = sketch.slide
     if (!slide) errors.push({ code: "E-CFG", message: "Нет параметров раздвижной." })
     else {
-      if (slide.moving_count !== 1 && slide.moving_count !== 2) {
-        errors.push({ code: "E-CFG", message: "Подвижных створок может быть одна или две." })
+      if (slide.moving_count !== 1) {
+        errors.push({ code: "E-CFG", message: "У раздвижной в линию одна створка: сбоку или по центру. Две створки бывают только у угловой, её в этой версии нет." })
       }
       pos("Проём", slide.opening)
-      if (slide.moving_count === 1 && slide.position === "center" && sketch.front.panels.filter((p) => p.kind === "fixed").length < 2) {
+      if (slide.position === "center" && sketch.front.panels.filter((p) => p.kind === "fixed").length < 2) {
         errors.push({ code: "E-CFG", message: "Для створки по центру нужны две глухие." })
-      }
-      if (Array.isArray(slide.shares)) {
-        const sum = slide.shares.reduce((s, n) => s + n, 0)
-        if (sum !== slide.opening) errors.push({ code: "E-CFG", message: "Сумма долей проёма не равна проёму." })
       }
       for (const panel of sketch.front.panels) pos("Ширина глухой", panel.width)
     }

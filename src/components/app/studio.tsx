@@ -183,7 +183,7 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
       <div className="grid gap-2">
         {([
           ["L", "Г-образная распашная", "Дверь у угла и глухой возврат."],
-          ["slide_line", "Раздвижная в линию", "Одна или две подвижные створки."],
+          ["slide_line", "Раздвижная в линию", "Одна створка: сбоку или по центру."],
           ["walkin", "Walk-in", "Одна глухая панель со штангой."],
         ] as const).map(([id, title, hint]) => (
           <button key={id} type="button" aria-pressed={sketch.layout === id} onClick={() => onChange(applyLayout(sketch, id))} className={`rounded-xl border px-4 py-3 text-left ${sketch.layout === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"}`}>
@@ -198,21 +198,9 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
         </Field>
       )}
       {sketch.layout === "slide_line" && sketch.slide && (
-        <>
-          <Field label="Подвижных створок">
-            <Toggle value={String(sketch.slide.moving_count)} options={[["1", "Одна"], ["2", "Две"]]} onChange={(value) => onChange(setSlideCount(sketch, value === "2" ? 2 : 1))} />
-          </Field>
-          {sketch.slide.moving_count === 1 && (
-            <Field label="Позиция">
-              <Toggle value={sketch.slide.position ?? "side"} options={[["side", "Сбоку, схема 24"], ["center", "По центру, схема 25"]]} onChange={(position) => onChange(setSlidePosition(sketch, position as "side" | "center"))} />
-            </Field>
-          )}
-          {sketch.slide.moving_count === 2 && (
-            <Field label="Глухие по краям">
-              <Toggle value={sketch.slide.fixed_edges ?? "none"} options={[["none", "Нет"], ["left", "Слева"], ["right", "Справа"], ["both", "С обеих"]]} onChange={(fixed_edges) => onChange(setFixedEdges(sketch, fixed_edges as NonNullable<Sketch["slide"]>["fixed_edges"]))} />
-            </Field>
-          )}
-        </>
+        <Field label="Позиция створки">
+          <Toggle value={sketch.slide.position ?? "side"} options={[["side", "Сбоку, схема 24"], ["center", "По центру, схема 25"]]} onChange={(position) => onChange(setSlidePosition(sketch, position as "side" | "center"))} />
+        </Field>
       )}
       <div>
         <p className="mb-2 text-sm font-medium">Примеры из ТЗ</p>
@@ -298,7 +286,6 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
 function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
   if (sketch.layout === "walkin") return <p className="text-sm">У открытой панели нет двери. Этот шаг пропускается.</p>
   if (sketch.layout === "slide_line" && sketch.slide) {
-    if (sketch.slide.moving_count === 2) return <p className="text-sm">Две створки едут навстречу.</p>
     return (
       <Field label="Куда сдвигается створка">
         <Toggle value={sketch.slide.direction} options={[["left", "Влево, на глухую"], ["right", "Вправо"]]} onChange={(direction) => onChange({ ...sketch, slide: { ...sketch.slide!, direction: direction as "left" | "right" } })} />
@@ -418,27 +405,15 @@ function mirrorReturn(sketch: Sketch, side: Side): Sketch {
   return next
 }
 
-function setSlideCount(sketch: Sketch, moving_count: 1 | 2): Sketch {
-  const slide = { ...sketch.slide!, moving_count, direction: moving_count === 2 ? "inward" as const : sketch.slide!.direction }
-  const front = { ...sketch.front, panels: moving_count === 2 ? [] : [{ kind: "fixed" as const, width: 600 }] }
-  if (moving_count === 1) slide.position = slide.position ?? "side"
-  return { ...sketch, front, slide, handle: { type: "knob", center_height: "mid" } }
-}
-
 function setSlidePosition(sketch: Sketch, position: "side" | "center"): Sketch {
   const panels: Panel[] = position === "center"
     ? [{ kind: "fixed", width: 500 }, { kind: "fixed", width: 500 }]
     : [{ kind: "fixed", width: 600 }]
-  return { ...sketch, front: { ...sketch.front, panels }, slide: { ...sketch.slide!, position, opening: position === "center" ? 800 : 600 } }
-}
-
-function setFixedEdges(sketch: Sketch, fixed_edges: NonNullable<Sketch["slide"]>["fixed_edges"]): Sketch {
-  const panels: Panel[] = fixed_edges === "both"
-    ? [{ kind: "fixed", width: 400 }, { kind: "fixed", width: 400 }]
-    : fixed_edges === "left" || fixed_edges === "right"
-      ? [{ kind: "fixed", width: 400 }]
-      : []
-  return { ...sketch, front: { ...sketch.front, panels }, slide: { ...sketch.slide!, fixed_edges, fixed_side: fixed_edges === "right" ? "right" : "left" } }
+  return {
+    ...sketch,
+    front: { ...sketch.front, panels },
+    slide: { ...sketch.slide!, moving_count: 1, position, opening: position === "center" ? 800 : 600 },
+  }
 }
 
 function scaleFront(sketch: Sketch, total: number): Sketch {

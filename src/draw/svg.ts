@@ -35,6 +35,10 @@ export function renderSheet(sketch: Sketch): string {
 
   for (const wall of model.walls) parts.push(hatch(wall.map(svgP)))
   if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b)))
+  if (model.track && model.trackNear) {
+    const face = [model.trackNear.a, model.trackNear.b, model.track.b, model.track.a].map(svgP)
+    parts.push(poly(face, style.bar, "#1A1A1A", 0.28, `data-part="track-face"`))
+  }
 
   const returns = model.panes.filter((p) => p.role === "return")
   const fronts = model.panes.filter((p) => p.role === "front" && p.kind !== "sliding")
@@ -193,6 +197,9 @@ function collect(model: Model): V3[] {
   }
   for (const bar of model.bars) pts.push(bar.a, bar.b)
   for (const fit of model.fittings) pts.push(fit.at)
+  if (model.track) pts.push(model.track.a, model.track.b)
+  if (model.trackNear) pts.push(model.trackNear.a, model.trackNear.b)
+  for (const roller of model.rollers) pts.push(roller)
   return pts
 }
 
@@ -486,7 +493,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<(?:polyline|polygon)\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
-    if (part === "wall") continue
+    if (part === "wall" || part === "track-face") continue
     const points = pointList(/points="([^"]+)"/.exec(attrs)?.[1] ?? "")
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1]
