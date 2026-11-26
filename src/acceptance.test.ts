@@ -58,7 +58,8 @@ test("AC-03 на листе №1 нужные размеры и подписи, 
     assert.ok(words.some((word) => word.includes(token)), token)
   }
   assert.ok(words.filter((word) => word === "970").length >= 2)
-  assert.equal(words.includes("40"), false)
+  assert.ok(words.includes("40"))
+  assert.ok(words.includes("1025"))
   assert.ok(!words.some((word) => /2\/0|реквизит|инн|ооо|адрес|телефон/i.test(word)))
 })
 
@@ -102,12 +103,12 @@ test("AC-09 двери 400 и 1100 строятся, 0 — E-POS, скоба 199
   tight.handle = { type: "horizontal", length: 470, edge_offset: 40, center_height: 1025 }
   assert.equal(validate(tight).length, 0)
   assert.ok(warnings(tight).some((note) => note.includes("выходит за стекло")))
-  for (const length of [199, 501]) {
+  for (const length of [199, 801]) {
     const sketch = structuredClone(exampleL970)
     sketch.handle = { ...sketch.handle!, length }
     assert.ok(validate(sketch).some((issue) => issue.code === "E-RANGE"))
   }
-  for (const length of [200, 500]) {
+  for (const length of [200, 620, 800]) {
     const sketch = structuredClone(exampleL970)
     sketch.handle = { ...sketch.handle!, length }
     assert.equal(validate(sketch).some((issue) => issue.code === "E-RANGE"), false)
@@ -447,14 +448,40 @@ function pointInPolygon(x: number, y: number, poly: { x: number; y: number }[]):
   return inside
 }
 
-test("AC-21 скоба 200–500 строится, вне диапазона нет", () => {
+test("выноски ручки и полотенцесушителя, без подписи прохода", () => {
+  const sketch = structuredClone(exampleSlideSide)
+  sketch.handle = { type: "vertical", length: 620, model: "R 620", edge_offset: 60, center_height: 1000 }
+  sketch.towelRail = {
+    on: true,
+    place: "fixed",
+    orientation: "horizontal",
+    length: 470,
+    model: "W Paterno 470",
+    edge_offset: 300,
+    center_height: 1200,
+  }
+  const svg = renderSheet(sketch)
+  const words = texts(svg)
+  assert.ok(words.some((word) => word.includes("ширина двери 640")))
+  assert.ok(words.some((word) => word.includes("ширина стекла 600")))
+  assert.equal(words.some((word) => word.toLowerCase().includes("проход")), false)
+  assert.ok(words.includes("1000"))
+  assert.ok(words.includes("60"))
+  assert.ok(words.includes("R 620"))
+  assert.ok(words.some((word) => word.includes("полотенцесушитель W Paterno 470")))
+  assert.match(svg, /data-part="towel"/)
+  assert.equal(validate(sketch).length, 0)
+  assert.equal(graphicClashes(svg).length, 0)
+})
+
+test("AC-21 скоба 200–800 строится, вне диапазона нет", () => {
   for (const type of ["horizontal", "vertical"] as const) {
     const sketch = structuredClone(exampleSlideSide)
     sketch.handle = { type, length: 300, center_height: "mid" }
     assert.equal(validate(sketch).length, 0)
     assert.match(renderSheet(sketch), /data-part="handle"/)
   }
-  for (const length of [199, 501]) {
+  for (const length of [199, 801]) {
     const sketch = structuredClone(exampleL970)
     sketch.handle = { type: "horizontal", length, edge_offset: 40, center_height: 1025 }
     assert.ok(validate(sketch).some((issue) => issue.code === "E-RANGE"))

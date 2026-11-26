@@ -50,8 +50,22 @@ export type Sketch = {
   handle?: {
     type: HandleType
     length?: number
+    /** Печатается у ручки, если заполнено. Например «R 620». */
+    model?: string
     edge_offset?: number
     center_height?: number | "mid"
+  }
+  /** Необязательный полотенцесушитель. Размеры до середины, как у ручки. */
+  towelRail?: {
+    on: boolean
+    place: "fixed" | "door"
+    /** Для угловой: фронт или бок. */
+    side?: "front" | "return"
+    orientation: "horizontal" | "vertical"
+    length: number
+    model?: string
+    edge_offset: number
+    center_height: number
   }
   hinges_count?: HingesCount
   hinges?: { offset_from_edges?: number }

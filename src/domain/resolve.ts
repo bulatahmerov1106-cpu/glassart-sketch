@@ -50,8 +50,9 @@ export type Model = {
   returnUProfile: Seg | null
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
-  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean }[]
+  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[] }[]
   extraLabels: { at: V3; text: string; dy?: number }[]
+  towel: Seg | null
   mark449: V3 | null
 }
 
@@ -214,12 +215,20 @@ function resolveL(sketch: Sketch): Model {
     })
   }
   if (handle && handle.type !== "knob") {
-    dims.push({ a: handle.a, b: handle.b, text: String(handle.length), offset: 11 })
+    dims.push({ a: handle.a, b: handle.b, text: String(handle.length), offset: 14, along: 0.2 })
   }
 
   const extraLabels: Model["extraLabels"] = []
   if (mode === "along_180" && doorPane) {
     extraLabels.push({ at: z0((doorPane.a.x + doorPane.b.x) / 2, 0, bz), text: "штанга", dy: 6.4 })
+  }
+  if (handle && doorPane && door) {
+    const hingeEdge = door.swing?.hinge_edge ?? (side === "left" ? "left" : "right")
+    const meetX = hingeEdge === "left" ? doorPane.b.x : doorPane.a.x
+    const center = handle.type === "knob" ? handle.at[0] : mid(handle.a, handle.b)
+    pushHardwareDims(dims, { ...center, y: 0 }, meetX, "x")
+    const name = sketch.handle?.model?.trim()
+    if (name) extraLabels.push({ at: z0(center.x - 36, 0, Math.max(center.z - 90, 120)), text: name })
   }
 
   return {
@@ -248,6 +257,7 @@ function resolveL(sketch: Sketch): Model {
     seals: [],
     dims,
     extraLabels,
+    towel: null,
     mark449: null,
   }
 }
@@ -374,8 +384,8 @@ function resolveSlide(sketch: Sketch): Model {
       a: z0(x0, 0, 0),
       b: z0(x0 + width, 0, 0),
       width,
-      label: `глухая ${width}`,
-      labelAt: z0(x0 + width / 2, 0, h * 0.3),
+      label: `ширина стекла ${width}`,
+      labelAt: z0(x0 + width * 0.78, 0, h * 0.42),
     })
   }
   const pushSliding = (x0: number, glass: number, planeY = slideCfg.trackDepthMm) => {
@@ -385,8 +395,8 @@ function resolveSlide(sketch: Sketch): Model {
       a: z0(x0, planeY, 0),
       b: z0(x0 + glass, planeY, 0),
       width: glass,
-      label: `раздвижная ${glass}`,
-      labelAt: z0(x0 + glass / 2, planeY, h * 0.3),
+      label: `ширина двери ${glass}`,
+      labelAt: z0(x0 + glass * (planeY >= 0 && x0 > 0 ? 0.32 : 0.68), planeY, h * 0.25),
     })
   }
 
@@ -439,6 +449,9 @@ function resolveSlide(sketch: Sketch): Model {
 
   const dims: Model["dims"] = [{ a: z0(0, 0, 0), b: z0(span, 0, 0), text: String(span), offset: -18 }]
   dims.push({ a: z0(span, 0, 0), b: z0(span, 0, h), text: String(h), offset: -14 })
+  const towelLabels: Model["extraLabels"] = []
+  annotateHardware(dims, towelLabels, hardware, sliding, () => fixedPane, sketch)
+  const towel = placeTowel(sketch, panes, dims, towelLabels)
 
   const walls: V3[][] = []
   if (sketch.front.wall_left !== false) {
@@ -464,9 +477,11 @@ function resolveSlide(sketch: Sketch): Model {
     slideArrows: arrows,
     handle: hardware.handle,
     grips: hardware.grips,
+    towel,
     extraLabels: [
       { at: z0(span * 0.16 + shift, 0, h + 46), text: "трек" },
       ...(uOn ? [{ at: z0(span * 0.84, 0, -22), text: "П-профиль", dy: -9 }] : []),
+      ...towelLabels,
     ],
     mark449: null,
   })
@@ -492,7 +507,7 @@ function resolveCorner(sketch: Sketch): Model {
     a: z0(frontW - frontGlass.fixed, 0, 0),
     b: z0(frontW, 0, 0),
     width: frontGlass.fixed,
-    label: `глухая ${trimNum(frontGlass.fixed)}`,
+    label: `ширина стекла ${trimNum(frontGlass.fixed)}`,
     labelAt: z0(frontW - frontGlass.fixed / 2, 0, h * 0.3),
   })
   panes.push({
@@ -501,8 +516,8 @@ function resolveCorner(sketch: Sketch): Model {
     a: z0(0, doorForward, 0),
     b: z0(frontGlass.door, doorForward, 0),
     width: frontGlass.door,
-    label: `раздвижная ${trimNum(frontGlass.door)}`,
-    labelAt: z0(frontGlass.door * 0.55, doorForward, h * 0.3),
+    label: `ширина двери ${trimNum(frontGlass.door)}`,
+    labelAt: z0(frontGlass.door * 0.72, doorForward, h * 0.5),
   })
   panes.push({
     kind: "fixed",
@@ -510,8 +525,8 @@ function resolveCorner(sketch: Sketch): Model {
     a: z0(0, sideW - sideGlass.fixed, 0),
     b: z0(0, sideW, 0),
     width: sideGlass.fixed,
-    label: `глухая ${trimNum(sideGlass.fixed)}`,
-    labelAt: z0(0, sideW - sideGlass.fixed * 0.45, h * 0.32),
+    label: `ширина стекла ${trimNum(sideGlass.fixed)}`,
+    labelAt: z0(0, sideW - sideGlass.fixed * 0.28, h * 0.55),
   })
   panes.push({
     kind: "sliding",
@@ -519,8 +534,8 @@ function resolveCorner(sketch: Sketch): Model {
     a: z0(doorForward, 0, 0),
     b: z0(doorForward, sideGlass.door, 0),
     width: sideGlass.door,
-    label: `раздвижная ${trimNum(sideGlass.door)}`,
-    labelAt: z0(doorForward, sideGlass.door * 0.45, h * 0.32),
+    label: `ширина двери ${trimNum(sideGlass.door)}`,
+    labelAt: z0(doorForward, sideGlass.door * 0.55, h * 0.2),
   })
 
   const rail = railFrame(h)
@@ -548,7 +563,8 @@ function resolveCorner(sketch: Sketch): Model {
   ]
 
   const doors = panes.filter((pane) => pane.kind === "sliding")
-  const hardware = slideDoorHardware(sketch, doors, (door) => panes.find((pane) => pane.kind === "fixed" && pane.role === door.role))
+  const fixedFor = (door: Pane) => panes.find((pane) => pane.kind === "fixed" && pane.role === door.role)
+  const hardware = slideDoorHardware(sketch, doors, fixedFor)
 
   const walls: V3[][] = []
   const band = style.wallBandMm
@@ -571,6 +587,9 @@ function resolveCorner(sketch: Sketch): Model {
     { a: z0(frontW, 0, 0), b: z0(frontW, 0, h), text: String(h), offset: -14 },
     { a: z0(0, 0, 0), b: z0(0, sideW, 0), text: String(sideW), offset: 16, along: 0.72 },
   ]
+  const towelLabels: Model["extraLabels"] = []
+  annotateHardware(dims, towelLabels, hardware, doors, fixedFor, sketch)
+  const towel = placeTowel(sketch, panes, dims, towelLabels)
 
   return emptyRest({
     depthSign: -1,
@@ -589,9 +608,11 @@ function resolveCorner(sketch: Sketch): Model {
     slideArrows: arrows,
     handle: hardware.handle,
     grips: hardware.grips,
+    towel,
     extraLabels: [
       { at: z0(frontW * 0.34, 0, h + 52), text: "трек" },
       ...(uOn ? [{ at: z0(frontW * 0.82, 0, -22), text: "П-профиль", dy: -9 }] : []),
+      ...towelLabels,
     ],
   })
 }
@@ -630,6 +651,96 @@ function slideAnchor(door: Pane, fixed: Pane | undefined, edge: number, z: numbe
   const lead = Math.abs(door.a.x - fixedMid) > Math.abs(door.b.x - fixedMid) ? door.a.x : door.b.x
   const into = lead === door.a.x ? 1 : -1
   return z0(lead + into * edge, door.a.y, z)
+}
+
+function annotateHardware(
+  dims: Model["dims"],
+  labels: Model["extraLabels"],
+  hardware: { handle: Model["handle"]; grips: Seg[] },
+  doors: Pane[],
+  fixedFor: (door: Pane) => Pane | undefined,
+  sketch: Sketch,
+) {
+  const name = sketch.handle?.model?.trim()
+  const pieces = hardware.handle?.type === "knob"
+    ? hardware.handle.at.map((at) => ({ a: at, b: at }))
+    : hardware.grips
+  pieces.forEach((piece, index) => {
+    const door = doors[index]
+    if (!door) return
+    const center = mid(piece.a, piece.b)
+    const lead = leadOf(door, fixedFor(door))
+    pushHardwareDims(dims, center, lead.value, lead.axis)
+    if (name) labels.push({ at: captionAt(center, door, lead), text: name })
+  })
+}
+
+function placeTowel(sketch: Sketch, panes: Pane[], dims: Model["dims"], labels: Model["extraLabels"]): Seg | null {
+  const rail = sketch.towelRail
+  if (!rail?.on || rail.length <= 0) return null
+  const role = rail.side ?? "front"
+  const host = panes.find((pane) => pane.role === role && (rail.place === "door" ? pane.kind !== "fixed" : pane.kind === "fixed"))
+  if (!host) return null
+  const axis = host.role === "return" ? "y" : "x"
+  const outer = outerEdge(host, panes)
+  const center = axis === "x"
+    ? z0(outer.lead + outer.into * rail.edge_offset, host.a.y, rail.center_height)
+    : z0(host.a.x, outer.lead + outer.into * rail.edge_offset, rail.center_height)
+  const half = rail.length / 2
+  const seg = rail.orientation === "vertical"
+    ? { a: z0(center.x, center.y, center.z - half), b: z0(center.x, center.y, center.z + half) }
+    : axis === "x"
+      ? { a: z0(center.x - half, center.y, center.z), b: z0(center.x + half, center.y, center.z) }
+      : { a: z0(center.x, center.y - half, center.z), b: z0(center.x, center.y + half, center.z) }
+  pushHardwareDims(dims, center, outer.lead, axis)
+  const caption = rail.model?.trim() ? `полотенцесушитель ${rail.model.trim()}` : "полотенцесушитель"
+  const above = center.z + (rail.orientation === "horizontal" ? rail.length / 2 : 30) + 80
+  labels.push({
+    at: axis === "x" ? z0(center.x, host.a.y, above) : z0(host.a.x, center.y, above),
+    text: caption,
+  })
+  return seg
+}
+
+function outerEdge(host: Pane, panes: Pane[]): { lead: number; into: 1 | -1 } {
+  const axis = host.role === "return" ? "y" : "x"
+  const others = panes.filter((pane) => pane !== host && pane.role === host.role)
+  const midOther = others.length
+    ? others.reduce((sum, pane) => sum + (pane.a[axis] + pane.b[axis]) / 2, 0) / others.length
+    : (host.a[axis] + host.b[axis]) / 2
+  const lead = Math.abs(host.a[axis] - midOther) > Math.abs(host.b[axis] - midOther) ? host.a[axis] : host.b[axis]
+  const into: 1 | -1 = lead === host.a[axis] ? 1 : -1
+  return { lead, into }
+}
+
+function leadOf(door: Pane, fixed: Pane | undefined): { axis: "x" | "y"; value: number; into: 1 | -1 } {
+  const axis = door.role === "return" ? "y" : "x"
+  const fixedMid = fixed ? (fixed.a[axis] + fixed.b[axis]) / 2 : (door.a[axis] + door.b[axis]) / 2
+  const value = Math.abs(door.a[axis] - fixedMid) > Math.abs(door.b[axis] - fixedMid) ? door.a[axis] : door.b[axis]
+  const into: 1 | -1 = value === door.a[axis] ? 1 : -1
+  return { axis, value, into }
+}
+
+function captionAt(center: V3, host: Pane, lead: { axis: "x" | "y"; value: number; into: 1 | -1 }): V3 {
+  if (lead.axis === "x") return z0(center.x + lead.into * 130, host.a.y, Math.max(center.z - 240, 180))
+  return z0(host.a.x, center.y + lead.into * 130, Math.max(center.z - 240, 180))
+}
+
+function pushHardwareDims(dims: Model["dims"], center: V3, lead: number, axis: "x" | "y") {
+  const along = Math.abs((axis === "x" ? center.x : center.y) - lead)
+  const height = Math.round(center.z)
+  dims.push({
+    a: z0(center.x, center.y, 0),
+    b: z0(center.x, center.y, center.z),
+    text: String(height),
+    offset: axis === "y" ? 20 : 8,
+    along: axis === "x" ? 0.24 : 0.86,
+    avoid: [axis === "x" ? z0(lead, center.y, center.z * 0.5) : z0(center.x, lead, center.z * 0.5)],
+  })
+  if (along < 1) return
+  dims.push(axis === "x"
+    ? { a: z0(lead, center.y, center.z), b: z0(center.x, center.y, center.z), text: String(Math.round(along)), offset: 9 }
+    : { a: z0(center.x, lead, center.z), b: z0(center.x, center.y, center.z), text: String(Math.round(along)), offset: 16 })
 }
 
 function slideBar(door: Pane, fixed: Pane | undefined, edge: number, z: number, length: number, type: "horizontal" | "vertical"): Seg {
@@ -684,6 +795,7 @@ function emptyRest(partial: Partial<Model> & Pick<Model, "depthSign" | "height" 
     seals: [],
     dims: [],
     extraLabels: [],
+    towel: null,
     mark449: null,
     ...partial,
   }

@@ -91,6 +91,11 @@ export function renderSheet(sketch: Sketch): string {
       parts.push(`<circle data-part="handle" data-type="knob" cx="${n(p.x)}" cy="${n(p.y)}" r="4.2" fill="#F7F7F7" stroke="${style.handle}" stroke-width="0.45"/>`)
     }
   }
+  if (model.towel) {
+    const a = svgP(model.towel.a)
+    const b = svgP(model.towel.b)
+    parts.push(`<line data-part="towel" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.handle}" stroke-width="1.8" stroke-linecap="round"/>`)
+  }
   for (const grip of model.grips) {
     const a = svgP(grip.a)
     const b = svgP(grip.b)
@@ -145,7 +150,8 @@ export function renderSheet(sketch: Sketch): string {
     )
   }
   for (const dim of model.dims) {
-    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, dim.avoidHinges ? model.hinges.map(svgP) : []))
+    const avoid = [...(dim.avoidHinges ? model.hinges.map(svgP) : []), ...(dim.avoid ?? []).map(svgP)]
+    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid))
   }
   for (const fit of model.fittings) {
     if (!fit.label) continue
@@ -156,7 +162,11 @@ export function renderSheet(sketch: Sketch): string {
   for (const [index, pane] of model.panes.entries()) {
     const p = svgP(pane.labelAt)
     const id = paneId(pane, index)
-    const turn = pane.role === "return" ? `transform="rotate(-90 ${n(p.x)} ${n(p.y)})" data-rotate="-90"` : ""
+    const vertical =
+      pane.role === "return" ||
+      (Boolean(model.track) && pane.kind === "fixed" && pane.role === "front") ||
+      (Boolean(model.returnTrack) && pane.kind === "sliding")
+    const turn = vertical ? `transform="rotate(-90 ${n(p.x)} ${n(p.y)})" data-rotate="-90"` : ""
     parts.push(text(p.x, p.y, pane.label, 9, style.accent2, `data-part="panel-label" data-pane="${id}" ${turn}`))
   }
   for (const extra of model.extraLabels) {
@@ -376,6 +386,20 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   const diry = (b2.y - a2.y) / span
   const t = Math.min(0.86, Math.max(0.14, along))
   const mid = { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t }
+  if (span < textW + 2.4) {
+    const snx = nx
+    const sny = -ny
+    const need = Math.max(0, textW / 2 - span / 2 + 1.4)
+    const side = { x: mid.x + dirx * need + snx * 8, y: mid.y + diry * need + sny * 8 }
+    return `<g data-part="dim" data-value="${label}">
+    <line data-part="dim-ext" data-dim-value="${label}" x1="${n(a1.x)}" y1="${n(a1.y)}" x2="${n(a3.x)}" y2="${n(a3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
+    <line data-part="dim-ext" data-dim-value="${label}" x1="${n(b1.x)}" y1="${n(b1.y)}" x2="${n(b3.x)}" y2="${n(b3.y)}" stroke="${style.dim}" stroke-width="0.13"/>
+    <line data-part="dim-line" data-dim-value="${label}" x1="${n(a2.x)}" y1="${n(a2.y)}" x2="${n(b2.x)}" y2="${n(b2.y)}" stroke="${style.dim}" stroke-width="0.18"/>
+    ${arrowHead(a2, { x: -dirx, y: -diry }, style.dim)}
+    ${arrowHead(b2, { x: dirx, y: diry }, style.dim)}
+    ${text(side.x, side.y, label, sizePt, style.dim)}
+  </g>`
+  }
   const gap1 = { x: mid.x - dirx * halfGap, y: mid.y - diry * halfGap }
   const gap2 = { x: mid.x + dirx * halfGap, y: mid.y + diry * halfGap }
   const dimLine = (p: P2, q: P2) =>

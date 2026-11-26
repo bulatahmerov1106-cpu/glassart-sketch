@@ -36,7 +36,22 @@ export function Studio() {
     const params = new URLSearchParams(window.location.search)
     const id = params.get("example")
     const requested = Number(params.get("step"))
-    if (id) {
+    if (id === "contracts") {
+      const loaded = exampleById("slide-side")
+      if (loaded) {
+        loaded.handle = { type: "vertical", length: 620, model: "R 620", edge_offset: 60, center_height: 1000 }
+        loaded.towelRail = {
+          on: true,
+          place: "fixed",
+          orientation: "horizontal",
+          length: 470,
+          model: "W Paterno 470",
+          edge_offset: 300,
+          center_height: 1200,
+        }
+        setSketch(loaded)
+      }
+    } else if (id) {
       const loaded = exampleById(id)
       if (loaded) setSketch(loaded)
     }
@@ -392,7 +407,57 @@ function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
       )}
       <MmField label="От края двери, мм" value={edge} onChange={(edge_offset) => set({ edge_offset })} />
       <MmField label="Высота от пола, мм" value={height} onChange={(center_height) => set({ center_height })} />
-      <p className="text-sm text-[#6d665c]">Для планки отсчёт идёт по центру. У раздвижной край — ведущий, напротив нахлёста. У распашной — край притвора.</p>
+      {handle.type !== "knob" && (
+        <Field label="Модель, необязательно">
+          <Input className="h-10" value={handle.model ?? ""} placeholder="R 620" onChange={(event) => set({ model: event.target.value })} />
+        </Field>
+      )}
+      <p className="text-sm text-[#6d665c]">Для планки отсчёт идёт по центру. У раздвижной край — ведущий, напротив нахлёста. У распашной — край притвора. Модель печатается у ручки.</p>
+      {sketch.layout !== "walkin" && <TowelFields sketch={sketch} onChange={onChange} />}
+    </div>
+  )
+}
+
+function TowelFields({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
+  const rail = sketch.towelRail ?? {
+    on: false,
+    place: "fixed" as const,
+    side: "front" as const,
+    orientation: "horizontal" as const,
+    length: 470,
+    model: "",
+    edge_offset: 300,
+    center_height: 1200,
+  }
+  const set = (patch: Partial<NonNullable<Sketch["towelRail"]>>) => onChange({ ...sketch, towelRail: { ...rail, ...patch } })
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3">
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={rail.on} onChange={(event) => set({ on: event.target.checked })} />
+        Полотенцесушитель
+      </label>
+      {rail.on && (
+        <>
+          <Field label="Где">
+            <Toggle value={rail.place} options={[["fixed", "Неподвижное стекло"], ["door", "Дверь"]]} onChange={(place) => set({ place: place as "fixed" | "door" })} />
+          </Field>
+          {sketch.layout === "corner_slide" && (
+            <Field label="Сторона">
+              <Toggle value={rail.side ?? "front"} options={[["front", "Фронт"], ["return", "Бок"]]} onChange={(side) => set({ side: side as "front" | "return" })} />
+            </Field>
+          )}
+          <Field label="Положение">
+            <Toggle value={rail.orientation} options={[["horizontal", "Горизонтальный"], ["vertical", "Вертикальный"]]} onChange={(orientation) => set({ orientation: orientation as "horizontal" | "vertical" })} />
+          </Field>
+          <MmField label="Длина" value={rail.length} onChange={(length) => set({ length })} />
+          <Field label="Модель, необязательно">
+            <Input className="h-10" value={rail.model ?? ""} placeholder="W Paterno 470" onChange={(event) => set({ model: event.target.value })} />
+          </Field>
+          <MmField label="От края стекла, мм" value={rail.edge_offset} onChange={(edge_offset) => set({ edge_offset })} />
+          <MmField label="Высота от пола, мм" value={rail.center_height} onChange={(center_height) => set({ center_height })} />
+          <p className="text-sm text-[#6d665c]">Отсчёт до середины. У глухого — от края у стены, у двери — от ведущего края.</p>
+        </>
+      )}
     </div>
   )
 }
