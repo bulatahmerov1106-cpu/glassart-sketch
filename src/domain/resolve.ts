@@ -1,6 +1,5 @@
 import { cornerHandle, cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, slideHandle, style } from "@/config"
 import { nichePartial, trapezoidPartial, uPartial } from "@/domain/resolve-forms"
-import { inwardPerp, stabilizerParts } from "@/domain/stabilizer"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
 import type { HandleSpec, Panel, Sketch, Side } from "@/domain/types"
 
@@ -159,20 +158,23 @@ function resolveL(sketch: Sketch): Model {
     }
     cornerJoint = z0(cornerX, 0, bz)
   } else if (mode === "stabilizer") {
-    const host = panes.find((pane) => pane.kind === "fixed" && pane.role === "front")
-      ?? panes.find((pane) => pane.kind === "fixed" && pane.role === "return")
-    const beside = host ? panes.find((pane) => pane.kind === "door" && pane.role === host.role) : undefined
-    if (host) {
-      const joint = beside
-        ? { x: Math.abs(host.a.x - beside.b.x) < 1 || Math.abs(host.a.y - beside.b.y) < 1 ? host.a.x : host.b.x, y: host.role === "return" ? (Math.abs(host.a.y - beside.b.y) < 1 ? host.a.y : host.b.y) : 0 }
-        : undefined
-      const perp = host.role === "return"
-        ? inwardPerp(host, { x: frontSum / 2, y: Math.min(80, depth * 0.2) })
-        : { x: 0, y: 1 }
-      const parts = stabilizerParts(host, h, perp, joint ?? (host.role === "return" ? { x: cornerX, y: 0 } : undefined))
-      bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
-      bars.push({ a: parts.bend, b: parts.armEnd, profile: "stabilizer" })
-      fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
+    const frontWallX = side === "left" ? frontSum : 0
+    const frontFixed = panes.find((pane) => pane.kind === "fixed" && pane.role === "front")
+    const touches = frontFixed && (Math.abs(Math.min(frontFixed.a.x, frontFixed.b.x) - frontWallX) < 1 || Math.abs(Math.max(frontFixed.a.x, frontFixed.b.x) - frontWallX) < 1)
+    if (frontFixed && touches) {
+      const into = frontWallX === 0 ? 1 : -1
+      const reach = Math.min(260, frontFixed.width - 8)
+      const joint = z0(frontWallX, 0, h)
+      bars.push({ a: z0(frontWallX + into * reach, 0, h), b: joint, profile: "stabilizer" })
+      bars.push({ a: joint, b: z0(frontWallX, 260, h), profile: "stabilizer" })
+      fittings.push({ at: z0(frontWallX, 260, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
+    } else if (ret) {
+      const into = side === "left" ? 1 : -1
+      const reach = Math.min(260, depth - 8)
+      const joint = z0(cornerX, depth, h)
+      bars.push({ a: z0(cornerX, depth - reach, h), b: joint, profile: "stabilizer" })
+      bars.push({ a: joint, b: z0(cornerX + into * 260, depth, h), profile: "stabilizer" })
+      fittings.push({ at: z0(cornerX + into * 260, depth, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
     }
   } else if ((mode === "wall_90" || mode === "wall_45") && ret) {
     const frontWallX = side === "left" ? frontSum : 0
@@ -207,6 +209,10 @@ function resolveL(sketch: Sketch): Model {
       z0(cornerX + dir * band, depth, h + over),
       z0(cornerX, depth, h + over),
     ])
+  }
+  if (mode === "stabilizer") {
+    const arm = bars.find((bar) => bar.profile === "stabilizer" && Math.abs(bar.a.y) < 1 && Math.abs(bar.b.x - bar.a.x) < 1)
+    if (arm) walls.push([z0(arm.a.x, 0, 0), z0(arm.b.x, arm.b.y + 16, 0), z0(arm.b.x, arm.b.y + 16, h), z0(arm.a.x, 0, h)])
   }
   if ((mode === "wall_90" || mode === "wall_45") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
 
@@ -442,11 +448,13 @@ function resolveWalk(sketch: Sketch): Model {
       z0(freeX - 40, d, h + 40),
     ])
   } else if (mode === "stabilizer") {
-    const depth = sketch.bar?.wall_distance ?? w
-    const parts = stabilizerParts(pane, h, { x: 0, y: 1 }, { x: wallX, y: 0 }, depth)
-    bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
-    bars.push({ a: parts.bend, b: parts.armEnd, profile: "stabilizer" })
-    fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
+    const into = wallX === 0 ? 1 : -1
+    const reach = Math.min(260, w - 8)
+    const joint = z0(wallX, 0, h)
+    bars.push({ a: z0(wallX + into * reach, 0, h), b: joint, profile: "stabilizer" })
+    bars.push({ a: joint, b: z0(wallX, 260, h), profile: "stabilizer" })
+    fittings.push({ at: z0(wallX, 260, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
+    walls.push([z0(wallX, 0, 0), z0(wallX, 280, 0), z0(wallX, 280, h), z0(wallX, 0, h)])
   } else if (mode === "along_180") {
     const depth = sketch.bar?.wall_distance ?? w
     const bz = h + (sketch.bar?.lift_drawing_mm ?? style.barLiftMm)
@@ -798,17 +806,17 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
   }
   if (mode === "stabilizer") {
     const fixed = frontW / cornerSlide.fixedDivisor
-    const host = { a: z0(frontW - fixed, 0, 0), b: z0(frontW, 0, 0), width: fixed }
-    const parts = stabilizerParts(host, h, { x: 0, y: 1 }, { x: frontW - fixed, y: 0 })
+    const reach = Math.min(260, fixed - 8)
+    const joint = z0(frontW, 0, h)
     return {
       bars: [
-        { a: parts.alongA, b: parts.bend, profile: "stabilizer" },
-        { a: parts.bend, b: parts.armEnd, profile: "stabilizer" },
+        { a: z0(frontW - reach, 0, h), b: joint, profile: "stabilizer" },
+        { a: joint, b: z0(frontW, 260, h), profile: "stabilizer" },
       ],
-      fittings: [{ at: parts.armEnd, size: style.wallFittingPaper, plate: true, profile: "stabilizer" }],
+      fittings: [{ at: z0(frontW, 260, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" }],
       cornerJoint: null,
-      wall: wallStub(parts.armEnd.x, parts.armEnd.y, h),
-      label: { at: { x: (parts.alongA.x + parts.bend.x) / 2, y: 0, z: h + 70 }, text: "стабилизатор", dy: 4 },
+      wall: [z0(frontW, 0, 0), z0(frontW, 280, 0), z0(frontW, 280, h), z0(frontW, 0, h)],
+      label: { at: { x: frontW - reach / 2, y: 0, z: h + 70 }, text: "стабилизатор", dy: 4 },
     }
   }
   return { bars: [], fittings: [], cornerJoint: null, wall: null, label: null }

@@ -156,17 +156,12 @@ export function renderSheet(sketch: Sketch): string {
   }
 
   const stabBars = model.bars.filter((bar) => bar.profile === "stabilizer")
-  const glassMid = model.panes.reduce((acc, pane) => {
-    const p = pane.role === "right" ? svgR(pane.labelAt) : svgP(pane.labelAt)
-    return { x: acc.x + p.x, y: acc.y + p.y }
-  }, { x: 0, y: 0 })
-  if (model.panes.length) {
-    glassMid.x /= model.panes.length
-    glassMid.y /= model.panes.length
-  }
   for (let i = 0; i + 1 < stabBars.length; i += 2) {
     const channel = stabBars[i]
-    parts.push(stabilizerBody(at(channel.a, channel.wing), at(channel.b, channel.wing), scale, metal, glassMid))
+    const arm = stabBars[i + 1]
+    const wing = channel.wing
+    parts.push(stabilizerRibbon(at(channel.a, wing), at(channel.b, wing), at(arm.b, wing), metal))
+    parts.push(stabilizerPlate(channel.b, arm.b, wing, at, metal))
   }
   for (const bar of model.bars) {
     if (bar.profile === "stabilizer") continue
@@ -880,40 +875,38 @@ function placeCrampedLabel(mid: P2, along: P2, horizontal: boolean, plate: { w: 
   return best
 }
 
-function stabilizerBody(a: P2, bend: P2, scale: number, metal: Metal, interior: P2): string {
-  const ux = bend.x - a.x
-  const uy = bend.y - a.y
-  const len = Math.hypot(ux, uy) || 1
-  const u = { x: ux / len, y: uy / len }
-  const left = { x: -u.y, y: u.x }
-  const into = (interior.x - bend.x) * left.x + (interior.y - bend.y) * left.y
-  const n = into >= 0 ? left : { x: -left.x, y: -left.y }
-  const leg = Math.max(len, 260 * scale)
-  const heel = { x: bend.x - u.x * leg, y: bend.y - u.y * leg }
-  const end = { x: bend.x + n.x * leg, y: bend.y + n.y * leg }
-  const half = Math.max(1.35, 8 * scale)
-  const outer = { x: u.x + n.x, y: u.y + n.y }
-  const ol = Math.hypot(outer.x, outer.y) || 1
-  const m = { x: outer.x / ol, y: outer.y / ol }
-  const miter = half * Math.SQRT2
+function stabilizerRibbon(a: P2, bend: P2, end: P2, metal: Metal): string {
+  const half = 1.45
+  const uArm = unit2(end, bend)
+  const n = { x: -uArm.y, y: uArm.x }
+  const towardShelf = (a.x - bend.x) * n.x + (a.y - bend.y) * n.y
+  const nIn = towardShelf >= 0 ? n : { x: -n.x, y: -n.y }
+  const uShelf = unit2(bend, a)
+  const s = { x: -uShelf.y, y: uShelf.x }
+  const sIn = (nIn.x * s.x + nIn.y * s.y) >= 0 ? s : { x: -s.x, y: -s.y }
   const band = [
-    add2(heel, n, half),
-    { x: bend.x + m.x * miter, y: bend.y + m.y * miter },
-    add2(end, u, half),
-    add2(end, u, -half),
-    { x: bend.x - m.x * miter, y: bend.y - m.y * miter },
-    add2(heel, n, -half),
+    add2(a, sIn, half),
+    add2(bend, sIn, half),
+    add2(end, nIn, half * 2),
+    end,
+    bend,
+    add2(a, sIn, -half),
   ]
-  const plate = 4.6
-  const thick = 2.4
-  const face = [
-    { x: end.x - u.x * plate, y: end.y - u.y * plate },
-    { x: end.x + n.x * thick - u.x * plate, y: end.y + n.y * thick - u.y * plate },
-    { x: end.x + n.x * thick + u.x * plate, y: end.y + n.y * thick + u.y * plate },
-    { x: end.x + u.x * plate, y: end.y + u.y * plate },
-  ]
-  return `${poly(band, metal.fill, metal.stroke, 0.2, `data-part="stabilizer" stroke-linejoin="miter" stroke-miterlimit="6"`)}
-    ${poly(face, metal.fill, metal.stroke, 0.2, `data-part="stabilizer" stroke-linejoin="miter"`)}`
+  return poly(band, metal.fill, metal.stroke, 0.22, `data-part="stabilizer"`)
+}
+
+function stabilizerPlate(joint: V3, end: V3, wing: "right" | undefined, project: (v: V3, wing?: "right") => P2, metal: Metal): string {
+  const dx = joint.x - end.x
+  const dy = joint.y - end.y
+  const len = Math.hypot(dx, dy) || 1
+  const ux = dx / len
+  const uy = dy / len
+  const back = 48
+  const up = 24
+  const down = 16
+  const p = (s: number, z: number) => project({ x: end.x + ux * s, y: end.y + uy * s, z }, wing)
+  const face = [p(0, end.z + up), p(back, end.z + up), p(back, end.z - down), p(0, end.z - down)]
+  return poly(face, metal.fill, metal.stroke, 0.22, `data-part="stabilizer"`)
 }
 
 function unit2(b: P2, a: P2): P2 {

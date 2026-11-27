@@ -691,16 +691,15 @@ test("штанга Г-образной: труба, 90°, 45° к стене, с
       assert.ok(Math.abs(Math.abs(bar.a.x - bar.b.x) - Math.abs(bar.a.y - bar.b.y)) < 1)
     }
     if (mode === "stabilizer") {
-      const channel = model.bars[0]
-      const arm = model.bars[1]
+      const channel = model.bars.find((bar) => bar.profile === "stabilizer" && bar.a.y === 0 && bar.b.y === 0)
+      const arm = model.bars.find((bar) => bar.profile === "stabilizer" && Math.abs(bar.a.x - 970) < 1 && Math.abs(bar.b.x - 970) < 1)
       assert.ok(channel && arm)
-      assert.ok(channel.a.y === 0 && channel.b.y === 0)
-      assert.ok(channel.a.x > 600 && channel.a.x < 970 && channel.b.x > 600 && channel.b.x < 970)
-      const along = Math.abs(channel.b.x - channel.a.x)
-      assert.ok(along >= 200 && along <= 310)
-      assert.ok(Math.abs((channel.b.x - channel.a.x) * (arm.b.x - arm.a.x) + (channel.b.y - channel.a.y) * (arm.b.y - arm.a.y)) < 1)
-      assert.ok(arm.b.y - Math.min(arm.a.y, channel.a.y) > 100)
-      assert.ok(model.fittings.some((item) => Math.abs(item.at.x - arm.b.x) < 1 && Math.abs(item.at.y - arm.b.y) < 1 && item.plate))
+      assert.ok(Math.min(channel.a.x, channel.b.x) > 600)
+      assert.ok(Math.max(channel.a.x, channel.b.x) <= 970)
+      assert.ok(Math.abs(Math.abs(channel.b.x - channel.a.x) - 260) < 2)
+      assert.ok(arm.b.y > 200 && arm.b.y < 280 && arm.a.y === 0)
+      assert.ok(model.fittings.some((item) => Math.abs(item.at.x - 970) < 1 && Math.abs(item.at.y - arm.b.y) < 1 && item.plate))
+      assert.ok(model.bars.every((bar) => bar.a.x <= 970 && bar.b.x <= 970))
     }
   }
   const corner = structuredClone(exampleCorner900)
@@ -733,16 +732,21 @@ test("штанга и стабилизатор не крепятся к двер
         assert.ok(!insideDoor(fit.at, doors), `${scheme} ${mode} крепление на двери`)
       }
       if (mode === "stabilizer") {
-        const bar = model.bars[0]
-        const host = model.panes.find((pane) => pane.kind === "fixed" && (scheme === "full" ? pane.role === "return" : pane.role === "front"))
-        assert.ok(host)
-        const axis = host!.role === "return" ? "y" : "x"
-        const cross = host!.role === "return" ? "x" : "y"
-        const lo = Math.min(host!.a[axis], host!.b[axis])
-        const hi = Math.max(host!.a[axis], host!.b[axis])
-        assert.ok(Math.abs(bar.a[cross] - host!.a[cross]) < 1)
-        assert.ok(bar.a[axis] > lo + 1 && bar.a[axis] < hi - 1)
-        assert.ok(Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y) > 40)
+        const shelf = model.bars.find((bar) => bar.profile === "stabilizer")
+        const arm = model.bars.filter((bar) => bar.profile === "stabilizer")[1]
+        assert.ok(shelf && arm)
+        const onPane = (point: { x: number; y: number }, pane: { a: { x: number; y: number }; b: { x: number; y: number }; role: string }) => {
+          const axis = pane.role === "front" ? "x" : "y"
+          const cross = axis === "x" ? "y" : "x"
+          const lo = Math.min(pane.a[axis], pane.b[axis])
+          const hi = Math.max(pane.a[axis], pane.b[axis])
+          return Math.abs(point[cross] - pane.a[cross]) < 2 && point[axis] >= lo - 1 && point[axis] <= hi + 1
+        }
+        const host = model.panes.find((pane) => pane.kind === "fixed" && onPane(shelf.a, pane) && onPane(shelf.b, pane))
+        assert.ok(host, scheme)
+        assert.ok(Math.hypot(shelf.b.x - shelf.a.x, shelf.b.y - shelf.a.y) > 40)
+        assert.ok(Math.abs(arm.a.x - arm.b.x) < 1 || Math.abs(arm.a.y - arm.b.y) < 1)
+        assert.ok(model.bars.every((bar) => bar.a.x >= -1 && bar.b.x >= -1))
       }
     }
   }
