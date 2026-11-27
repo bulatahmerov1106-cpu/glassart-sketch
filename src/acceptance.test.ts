@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { cornerHandle, projection, sheet, slide, slideHandle } from "./config"
+import { cornerHandle, projection, sheet, slide, slideHandle, style } from "./config"
 import {
   exampleCorner900,
   exampleL970,
@@ -151,7 +151,8 @@ test("AC-11 без штанги её нет; 45° — диагональ, L=D/co
   const bar = model.bars[0]
   const length = Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y, bar.b.z - bar.a.z)
   assert.ok(Math.abs(length - 620 * Math.SQRT2) < 1)
-  assert.ok(Math.abs(bar.a.x - 620) < 1 && Math.abs(bar.a.z - 2085) < 1)
+  assert.ok(Math.abs(bar.a.x - 620) < 1 && Math.abs(bar.a.z - (2085 + style.tubeAboveMm)) < 1)
+  assert.ok(Math.abs(bar.a.z - bar.b.z) < 1)
   assert.ok(model.profile)
   const svg = renderSheet(angled)
   assert.match(svg, /data-part="profile"/)
@@ -727,6 +728,10 @@ test("вид сверху показывает штангу трубкой и у
   assert.match(right, /Вид сверху/)
   assert.match(right, /штанга 90°/)
   assert.match(right, /data-part="plan"/)
+  assert.match(right, /data-part="clamp"/)
+  assert.match(right, /data-plan="clamp"/)
+  assert.match(right, /на кромку стекла/)
+  assert.match(right, /штанга на коннекторе на верхнюю кромку/)
   const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
   assert.match(ui, /Глубина до задней стены, мм/)
   const angled = structuredClone(exampleNicheSide)

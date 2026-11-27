@@ -99,7 +99,7 @@ export type Model = {
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
   dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3; shelf?: boolean; beside?: "down"; wing?: "right" }[]
-  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right"; plate?: boolean; profile?: "stabilizer" | "flange" }[]
+  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right"; plate?: boolean; profile?: "stabilizer" | "flange" | "clamp" }[]
   extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string; leader?: boolean; wing?: "right" }[]
   towel: Seg | null
   mark449: V3 | null
@@ -108,6 +108,12 @@ export type Model = {
 const z0 = (x: number, y: number, z: number): V3 => ({ x, y, z })
 
 export function resolve(sketch: Sketch): Model {
+  const model = resolveLayout(sketch)
+  seatBarsOnEdge(model)
+  return model
+}
+
+function resolveLayout(sketch: Sketch): Model {
   if (sketch.layout === "L") return resolveL(sketch)
   if (sketch.layout === "walkin") return resolveWalk(sketch)
   if (sketch.layout === "corner_slide") return resolveCorner(sketch)
@@ -115,6 +121,56 @@ export function resolve(sketch: Sketch): Model {
   if (sketch.layout === "U") return overlayHandles(sketch, emptyRest(uPartial(sketch)))
   if (sketch.layout === "trapezoid") return overlayHandles(sketch, emptyRest(trapezoidPartial(sketch)))
   return resolveSlide(sketch)
+}
+
+function samePoint(p: V3, q: V3): boolean {
+  return Math.abs(p.x - q.x) < 0.6 && Math.abs(p.y - q.y) < 0.6 && Math.abs(p.z - q.z) < 0.6
+}
+
+/** Трубка лежит на зажиме над верхней кромкой. Кружок на стекле заменяется зажимом. */
+function seatBarsOnEdge(model: Model) {
+  const z = model.height + style.tubeAboveMm
+  for (const bar of model.bars) {
+    if (bar.profile !== "tube") continue
+    const oldA = { ...bar.a }
+    const oldB = { ...bar.b }
+    bar.a = { ...bar.a, z }
+    bar.b = { ...bar.b, z }
+    for (const fit of model.fittings) {
+      if (fit.profile === "stabilizer") continue
+      if (samePoint(fit.at, oldA)) {
+        fit.profile = "clamp"
+        fit.at = { x: oldA.x, y: oldA.y, z: model.height }
+        fit.label = undefined
+      } else if (samePoint(fit.at, oldB)) {
+        fit.at = { ...fit.at, z }
+      }
+    }
+    for (const dim of model.dims) {
+      if (samePoint(dim.a, oldA)) dim.a = { ...bar.a }
+      if (samePoint(dim.b, oldA)) dim.b = { ...bar.a }
+      if (samePoint(dim.a, oldB)) dim.a = { ...bar.b }
+      if (samePoint(dim.b, oldB)) dim.b = { ...bar.b }
+    }
+  }
+  for (const fit of model.fittings) {
+    if (fit.profile) continue
+    if (Math.abs(fit.size - style.connectorPaper) > 0.05) continue
+    fit.profile = "clamp"
+    fit.label = undefined
+  }
+  if (model.fittings.some((fit) => fit.profile === "clamp") && !model.extraLabels.some((label) => label.text.includes("кромку"))) {
+    const clamp = model.fittings.find((fit) => fit.profile === "clamp")
+    if (clamp) {
+      model.extraLabels.push({
+        at: clamp.at,
+        text: "коннектор на кромку стекла",
+        lines: ["коннектор", "на кромку стекла"],
+        leader: true,
+        dy: -14,
+      })
+    }
+  }
 }
 
 function hingeCountFor(sketch: Sketch, doorWidth: number): number {

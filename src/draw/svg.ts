@@ -193,20 +193,38 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     const tube = bar.profile === "tube"
     const width = tube ? Math.max(style.barStroke, 1.9) : style.barStroke
     const cap = tube ? "round" : "butt"
+    let pa = a
+    let pb = b
+    if (tube) {
+      const onEdge = at({ ...bar.a, z: model.height }, bar.wing)
+      const up = { x: a.x - onEdge.x, y: a.y - onEdge.y }
+      const got = Math.hypot(up.x, up.y)
+      const need = width / 2 + 2.1
+      if (got > 0.2 && got < need) {
+        const k = (need - got) / got
+        const shift = { x: up.x * k, y: up.y * k }
+        pa = { x: a.x + shift.x, y: a.y + shift.y }
+        pb = { x: b.x + shift.x, y: b.y + shift.y }
+      }
+    }
     parts.push(
-      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${width + 0.55}" stroke-linecap="${cap}"/>`,
+      `<line data-part="finish-edge" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="${metal.stroke}" stroke-width="${width + 0.55}" stroke-linecap="${cap}"/>`,
     )
     parts.push(
-      `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${width}" stroke-linecap="${cap}"/>`,
+      `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="${metal.fill}" stroke-width="${width}" stroke-linecap="${cap}"/>`,
     )
     if (tube) {
-      parts.push(`<line data-part="bar-highlight" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#F7F4EE" stroke-width="${n(width * 0.34)}" stroke-linecap="round"/>`)
+      parts.push(`<line data-part="bar-highlight" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="#F7F4EE" stroke-width="${n(width * 0.34)}" stroke-linecap="round"/>`)
     }
-    if (tube && bar.angle) parts.push(angleGlyph(a, b, bar.angle))
+    if (tube && bar.angle) parts.push(angleGlyph(pa, pb, bar.angle))
   }
   for (const fit of model.fittings) {
     if (fit.profile === "stabilizer") continue
     const p = at(fit.at, fit.wing)
+    if (fit.profile === "clamp") {
+      parts.push(edgeClamp(fit.at, fit.wing, at, model.height, metal))
+      continue
+    }
     if (fit.profile === "flange") {
       const outer = Math.max(1.85, fit.size * 0.72)
       const inner = outer * 0.42
@@ -273,18 +291,61 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     const p = projectLabel(extra.at)
     const away = p.x < sheet.widthMm / 2 ? -1 : 1
     const belowHeader = p.y < 42
-    const preferred = extra.leader
-      ? { x: p.x + away * 14, y: belowHeader ? p.y + 16 : p.y - (extra.dy ?? 14) }
-      : { x: p.x, y: belowHeader ? p.y + 12 : p.y - (extra.dy ?? 0) }
     const lines = extra.lines?.length ? extra.lines : [extra.text]
+    const half = Math.max(...lines.map((line) => line.length), 1) * 0.78
+    const x = Math.min(sheet.widthMm - 12 - half, Math.max(12 + half, p.x + (extra.leader ? away * 14 : 0)))
+    const preferred = extra.leader
+      ? { x, y: belowHeader ? p.y + 18 : p.y - (extra.dy ?? 14) }
+      : { x: p.x, y: belowHeader ? p.y + 12 : p.y - (extra.dy ?? 0) }
     const glass = extra.paneId ? polygonById(parts, extra.paneId) : null
     const placed = placeCaption(preferred, lines, glass, parts)
-    if (extra.leader) {
-      const block = blockSize(lines, placed.size)
-      const leader = leaderToBox(p, placed.spot, block.w, block.h)
+    const block = blockSize(lines, placed.size)
+    let spot = placed.spot
+    const left = spot.x - block.w / 2
+    const right = spot.x + block.w / 2
+    if (left < 11) spot = { x: spot.x + (11 - left), y: spot.y }
+    if (right > sheet.widthMm - 11) spot = { x: spot.x - (right - (sheet.widthMm - 11)), y: spot.y }
+    const boxOf = (point: P2) => ({ x: point.x - block.w / 2, y: point.y - block.h / 2, w: block.w, h: block.h })
+    const crowded = (point: P2) => {
+      const box = boxOf(point)
+      const svg = parts.join("\n")
+      if (graphicHits(svg, box).length) return true
+      for (const other of textBoxes(svg)) {
+        if (boxesOverlap(box, other, 0.8)) return true
+      }
+      for (const match of svg.matchAll(/<polygon\b([^>]*data-part="glass"[^>]*)\/>/g)) {
+        const points = pointList(/points="([^"]+)"/.exec(match[1])?.[1] ?? "")
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i]
+          const b = points[(i + 1) % points.length]
+          if (segmentHitsBox(a.x, a.y, b.x, b.y, box)) return true
+        }
+      }
+      for (const match of parts.join("\n").matchAll(/<line\b([^>]*data-part="leader"[^>]*)\/>/g)) {
+        if (segmentHitsBox(attrNum(match[1], "x1"), attrNum(match[1], "y1"), attrNum(match[1], "x2"), attrNum(match[1], "y2"), box)) return true
+      }
+      return false
+    }
+    if (crowded(spot)) {
+      const tries: P2[] = []
+      for (const dx of [0, -22, 22, -40, 40, -12, 12]) {
+        for (const dy of [16, 26, 8, -8, 36]) tries.push({ x: spot.x + dx, y: spot.y + dy })
+      }
+      tries.push({ x: 42, y: 52 }, { x: 168, y: 52 }, { x: 42, y: 78 })
+      for (const next of tries) {
+        if (next.x - block.w / 2 < 11 || next.x + block.w / 2 > sheet.widthMm - 11) continue
+        if (next.y - block.h / 2 < 32) continue
+        if (crowded(next)) continue
+        spot = next
+        break
+      }
+    }
+    const gap = Math.hypot(spot.x - p.x, spot.y - p.y)
+    if (extra.leader && gap > block.w * 0.55) {
+      const leader = leaderToBox(p, spot, block.w, block.h)
       if (leader) parts.push(leader)
     }
-    parts.push(textBlock(placed.spot.x, placed.spot.y, lines, placed.size, style.barDark, extra.paneId
+    parts.push(textBlock(spot.x, spot.y, lines, placed.size, style.barDark, extra.paneId
       ? `data-part="handle-label" data-id="${extra.paneId}"`
       : `data-part="label"`))
   }
@@ -494,6 +555,10 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
     const drawn = containedStroke(rawA, rawB, width / 2 + 0.2, room)
     bits.push(`<line data-part="plan" data-plan="bar" data-stroke="${n(width)}" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#8E99A4" stroke-width="${n(width)}" stroke-linecap="butt"/>`)
     bits.push(`<line data-part="plan" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#F4F7F9" stroke-width="${n(width * 0.28)}" stroke-linecap="butt"/>`)
+  }
+  for (const tube of bars.filter((bar) => bar.profile === "tube")) {
+    const clip = planClamp(tube, glass, map)
+    if (clip) bits.push(clip)
   }
   for (const tube of bars.filter((bar) => bar.profile === "tube" && (mode === "wall_90" || mode === "wall_45"))) {
     const length = Math.round(Math.hypot(tube.b.x - tube.a.x, tube.b.y - tube.a.y))
@@ -814,9 +879,15 @@ function header(sketch: Sketch): string {
   else if (sketch.layout === "trapezoid") title += ` Трапеция   ·   ${sketch.trapezoid?.leftAlong ?? 0}×${sketch.trapezoid?.rightAlong ?? 0}×${front}×${sketch.height}`
   else title += ` Раздвижная в линию   ·   ${slidingOverall(sketch) ?? 0}×${sketch.height}`
   const sub = `Фронтальная косоугольная (кабинетная) проекция   ·   сокращение глубины 1:2   ·   размеры по стеклу, мм   ·   принято: стекло ${sketch.glass.thickness} мм`
+  const mode = sketch.bar?.mode ?? (sketch.layout === "walkin" ? "wall_90" : sketch.layout === "L" ? "along_180" : "none")
+  const onEdge = mode === "wall_90" || mode === "wall_45" || mode === "along_180"
+  const fastening = onEdge
+    ? text(sheet.widthMm / 2, 25.4, "штанга на коннекторе на верхнюю кромку", 6.4, style.muted, `data-role="header"`)
+    : ""
   return `${text(sheet.widthMm / 2, 13.2, title, style.titlePt, style.frameColor, `font-weight="700" data-role="header"`)}
   ${text(sheet.widthMm / 2, 18.4, sub, style.subtitlePt, style.muted, `data-role="header"`)}
-  <line data-part="header-rule" x1="12" y1="21.6" x2="${sheet.widthMm - 12}" y2="21.6" stroke="${style.frameColor}" stroke-width="${style.ruleStroke}"/>`
+  <line data-part="header-rule" x1="12" y1="21.6" x2="${sheet.widthMm - 12}" y2="21.6" stroke="${style.frameColor}" stroke-width="${style.ruleStroke}"/>
+  ${fastening}`
 }
 
 /** Край двери, который уходит под глухое в зоне нахлёста. */
@@ -846,6 +917,70 @@ function hiddenDoorEdges(model: Model): { a: V3; b: V3 }[] {
     }
   }
   return edges
+}
+
+function paperSpan(v: P2, min: number): P2 {
+  const len = Math.hypot(v.x, v.y) || 1
+  return { x: v.x / len * Math.max(len, min), y: v.y / len * Math.max(len, min) }
+}
+
+function edgeClamp(at: V3, wing: "right" | undefined, project: (v: V3, wing?: "right") => P2, glassTop: number, metal: Metal): string {
+  const edge = project({ x: at.x, y: at.y, z: glassTop }, wing)
+  const foot = project({ x: at.x, y: at.y, z: glassTop - style.edgeGripMm }, wing)
+  const crownZ = Math.max(at.z, glassTop) + style.tubeAboveMm
+  const crown = project({ x: at.x, y: at.y, z: crownZ }, wing)
+  const along = Math.abs(at.y) < 12 ? { x: 9, y: 0 } : { x: 0, y: 9 }
+  const side = project({ x: at.x + along.x, y: at.y + along.y, z: glassTop }, wing)
+  const across = paperSpan({ x: side.x - edge.x, y: side.y - edge.y }, 2.3)
+  const down = paperSpan({ x: foot.x - edge.x, y: foot.y - edge.y }, 5.4)
+  const up = paperSpan({ x: crown.x - edge.x, y: crown.y - edge.y }, 4.2)
+  const normal = Math.abs(at.y) < 12 ? { x: 0, y: style.thicknessVisualMm * 0.7 } : { x: style.thicknessVisualMm * 0.7, y: 0 }
+  const far = project({ x: at.x + normal.x, y: at.y + normal.y, z: glassTop }, wing)
+  const shift = paperSpan({ x: far.x - edge.x, y: far.y - edge.y }, 1.5)
+  const farEdge = { x: edge.x + shift.x, y: edge.y + shift.y }
+  const saddle = uClip(edge, down, across, up, metal, 0.85)
+  const back = uClip(farEdge, down, across, up, metal, 0.6)
+  return `${back}${saddle}`
+}
+
+function uClip(edge: P2, down: P2, across: P2, up: P2, metal: Metal, weight: number): string {
+  const left = { x: edge.x - across.x, y: edge.y - across.y }
+  const right = { x: edge.x + across.x, y: edge.y + across.y }
+  const topL = { x: left.x + up.x, y: left.y + up.y }
+  const topR = { x: right.x + up.x, y: right.y + up.y }
+  const footL = { x: left.x + down.x, y: left.y + down.y }
+  const footR = { x: right.x + down.x, y: right.y + down.y }
+  const pts = [footL, topL, topR, footR].map((p) => `${n(p.x)},${n(p.y)}`).join(" ")
+  return `<polyline data-part="clamp" fill="none" stroke="${metal.stroke}" stroke-width="${n(weight)}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`
+}
+
+function planClamp(tube: { a: V3; b: V3 }, glass: { a: { x: number; y: number }; b: { x: number; y: number } }[], map: (p: { x: number; y: number }) => P2): string {
+  let best = tube.a
+  let bestD = Infinity
+  let dir = { x: 1, y: 0 }
+  for (const end of [tube.a, tube.b]) {
+    for (const seg of glass) {
+      const dx = seg.b.x - seg.a.x
+      const dy = seg.b.y - seg.a.y
+      const len2 = dx * dx + dy * dy || 1
+      const t = Math.max(0, Math.min(1, ((end.x - seg.a.x) * dx + (end.y - seg.a.y) * dy) / len2))
+      const d = Math.hypot(end.x - (seg.a.x + dx * t), end.y - (seg.a.y + dy * t))
+      if (d < bestD) {
+        bestD = d
+        best = end
+        dir = { x: dx, y: dy }
+      }
+    }
+  }
+  if (bestD > 40) return ""
+  const p = map(best)
+  const p2 = map({ x: best.x + dir.x, y: best.y + dir.y })
+  const along = unit({ x: p2.x - p.x, y: p2.y - p.y })
+  const nrm = { x: -along.y, y: along.x }
+  const hw = 1.55
+  const hh = 1.45
+  const corner = (sx: number, sy: number) => `${n(p.x + along.x * hw * sx + nrm.x * hh * sy)},${n(p.y + along.y * hw * sx + nrm.y * hh * sy)}`
+  return `<polygon data-part="plan" data-plan="clamp" points="${corner(1, 1)} ${corner(-1, 1)} ${corner(-1, -1)} ${corner(1, -1)}" fill="#8E99A4" stroke="#5C6770" stroke-width="0.25"/>`
 }
 
 function paneId(pane: Model["panes"][number], index: number): string {
@@ -1412,9 +1547,11 @@ function leaderToBox(anchor: P2, spot: P2, boxW: number, boxH: number): string {
   const uy = dy / len
   const tx = Math.abs(ux) < 1e-4 ? Number.POSITIVE_INFINITY : (boxW / 2) / Math.abs(ux)
   const ty = Math.abs(uy) < 1e-4 ? Number.POSITIVE_INFINITY : (boxH / 2) / Math.abs(uy)
-  const stop = Math.min(tx, ty) + 0.55
-  if (len - stop < 1.4) return ""
+  const stop = Math.min(tx, ty) + 2.6
+  if (len - stop < 1.4 || stop > len) return ""
   const tip = { x: spot.x - ux * stop, y: spot.y - uy * stop }
+  const box = { x: spot.x - boxW / 2, y: spot.y - boxH / 2, w: boxW, h: boxH }
+  if (segmentHitsBox(anchor.x, anchor.y, tip.x, tip.y, box)) return ""
   return `<line data-part="leader" x1="${n(anchor.x)}" y1="${n(anchor.y)}" x2="${n(tip.x)}" y2="${n(tip.y)}" stroke="${style.barDark}" stroke-width="0.22"/>`
 }
 
@@ -1480,7 +1617,7 @@ function blockSize(lines: string[], sizePt: number): { w: number; h: number } {
   const heights = lines.map((line) => textSize(line, sizePt))
   return {
     w: Math.max(...heights.map((item) => item.w)),
-    h: heights.reduce((sum, item) => sum + item.h, 0),
+    h: heights.reduce((sum, item) => sum + item.h, 0) + Math.max(0, lines.length - 1) * 0.9,
   }
 }
 
@@ -1509,7 +1646,7 @@ function textBlock(x: number, y: number, lines: string[], sizePt: number, color:
   const block = blockSize(lines, sizePt)
   return lines.map((line, index) => {
     const lineH = textSize(line, sizePt).h
-    const ly = y - block.h / 2 + lineH / 2 + index * lineH
+    const ly = y - block.h / 2 + lineH / 2 + index * (lineH + 0.9)
     return text(x, ly, line, sizePt, color, `${extra} data-block="1"`)
   }).join("\n")
 }
