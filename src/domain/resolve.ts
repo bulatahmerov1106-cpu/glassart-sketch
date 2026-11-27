@@ -775,10 +775,6 @@ export function cornerGlasses(sketch: Sketch): {
   if (doors === 2) {
     return { doors, doorSide, frontFixed: front.fixed, frontDoor: front.door, frontSpan: front.span, sideFixed: side.fixed, sideDoor: side.door, sideSpan: side.span }
   }
-  if (doorSide === "return") {
-    const closed = frontDoorStored == null ? (frontFixedStored ?? frontPanel) : front.span
-    return { doors, doorSide, frontFixed: closed, frontDoor: null, frontSpan: closed, sideFixed: side.fixed, sideDoor: side.door, sideSpan: side.span }
-  }
   const closed = sideDoorStored == null ? (sideFixedStored ?? sidePanel) : side.span
   return { doors, doorSide, frontFixed: front.fixed, frontDoor: front.door, frontSpan: front.span, sideFixed: closed, sideDoor: null, sideSpan: closed }
 }
@@ -796,6 +792,7 @@ function resolveCorner(sketch: Sketch): Model {
   const frontW = glass.frontSpan
   const sideW = glass.sideSpan
   const doorForward = slideCfg.trackDepthMm
+  const sideOnRight = glass.doors === 1 && glass.doorSide === "front"
   const panes: Pane[] = []
   if (glass.frontDoor == null) {
     panes.push({
@@ -809,37 +806,43 @@ function resolveCorner(sketch: Sketch): Model {
       labelAt: z0(frontW * 0.55, 0, h * 0.42),
     })
   } else {
+    const fixed0 = sideOnRight ? 0 : frontW - glass.frontFixed
+    const door0 = sideOnRight ? frontW - glass.frontDoor : 0
+    const doorLabelX = sideOnRight
+      ? (Math.max(door0, glass.frontFixed) + frontW) / 2
+      : Math.min(glass.frontDoor * 0.42, Math.max(70, frontW - glass.frontFixed - 90))
     panes.push({
       id: "front-fixed",
       kind: "fixed",
       role: "front",
-      a: z0(frontW - glass.frontFixed, 0, 0),
-      b: z0(frontW, 0, 0),
+      a: z0(fixed0, 0, 0),
+      b: z0(fixed0 + glass.frontFixed, 0, 0),
       width: glass.frontFixed,
       label: `ширина стекла ${trimNum(glass.frontFixed)}`,
-      labelAt: z0(frontW - glass.frontFixed / 2, 0, h * 0.3),
+      labelAt: z0(fixed0 + glass.frontFixed / 2, 0, h * 0.3),
     })
     panes.push({
       id: "front-door",
       kind: "sliding",
       role: "front",
-      a: z0(0, doorForward, 0),
-      b: z0(glass.frontDoor, doorForward, 0),
+      a: z0(door0, doorForward, 0),
+      b: z0(door0 + glass.frontDoor, doorForward, 0),
       width: glass.frontDoor,
       label: `ширина двери ${trimNum(glass.frontDoor)}`,
-      labelAt: z0(Math.min(glass.frontDoor * 0.42, Math.max(70, frontW - glass.frontFixed - 90)), doorForward, h * 0.66),
+      labelAt: z0(doorLabelX, doorForward, h * 0.66),
     })
   }
   if (glass.sideDoor == null) {
+    const x = sideOnRight ? frontW : 0
     panes.push({
       id: "return-fixed",
       kind: "fixed",
       role: "return",
-      a: z0(0, 0, 0),
-      b: z0(0, sideW, 0),
+      a: z0(x, 0, 0),
+      b: z0(x, sideW, 0),
       width: glass.sideFixed,
       label: `ширина стекла ${trimNum(glass.sideFixed)}`,
-      labelAt: z0(0, sideW * 0.42, h * 0.55),
+      labelAt: z0(x, sideW * 0.42, h * 0.55),
     })
   } else {
     panes.push({
@@ -865,12 +868,16 @@ function resolveCorner(sketch: Sketch): Model {
   }
 
   const rail = railFrame(h)
-  const track: Seg | null = glass.frontDoor == null ? null : { a: z0(rail.y, rail.y, rail.bottom), b: z0(frontW, rail.y, rail.bottom) }
-  const trackNear: Seg | null = glass.frontDoor == null ? null : { a: z0(rail.y, rail.y, rail.top), b: z0(frontW, rail.y, rail.top) }
+  const track: Seg | null = glass.frontDoor == null ? null : sideOnRight
+    ? { a: z0(0, rail.y, rail.bottom), b: z0(frontW - rail.y, rail.y, rail.bottom) }
+    : { a: z0(rail.y, rail.y, rail.bottom), b: z0(frontW, rail.y, rail.bottom) }
+  const trackNear: Seg | null = glass.frontDoor == null ? null : sideOnRight
+    ? { a: z0(0, rail.y, rail.top), b: z0(frontW - rail.y, rail.y, rail.top) }
+    : { a: z0(rail.y, rail.y, rail.top), b: z0(frontW, rail.y, rail.top) }
   const returnTrack: Seg | null = glass.sideDoor == null ? null : { a: z0(rail.y, rail.y, rail.bottom), b: z0(rail.y, sideW, rail.bottom) }
   const returnTrackNear: Seg | null = glass.sideDoor == null ? null : { a: z0(rail.y, rail.y, rail.top), b: z0(rail.y, sideW, rail.top) }
   const rollers = [
-    ...(glass.frontDoor == null ? [] : [z0(glass.frontDoor / 2, rail.y, rail.bottom)]),
+    ...(glass.frontDoor == null ? [] : [z0(sideOnRight ? frontW - glass.frontDoor / 2 : glass.frontDoor / 2, rail.y, rail.bottom)]),
     ...(glass.sideDoor == null ? [] : [z0(rail.y, glass.sideDoor / 2, rail.bottom)]),
   ]
   const uOn = sketch.corner?.bottom_u_profile !== false
@@ -879,9 +886,11 @@ function resolveCorner(sketch: Sketch): Model {
 
   const arrows: Seg[] = []
   if (glass.frontDoor != null) {
+    const run = Math.min(180, glass.frontDoor * 0.35)
+    const from = sideOnRight ? frontW - glass.frontDoor * 0.35 : glass.frontDoor * 0.35
     arrows.push({
-      a: z0(glass.frontDoor * 0.35, doorForward, h * 0.68),
-      b: z0(glass.frontDoor * 0.35 + Math.min(180, glass.frontDoor * 0.35), doorForward, h * 0.68),
+      a: z0(from, doorForward, h * 0.68),
+      b: z0(from + (sideOnRight ? -run : run), doorForward, h * 0.68),
     })
   }
   if (glass.sideDoor != null) {
@@ -902,28 +911,27 @@ function resolveCorner(sketch: Sketch): Model {
   const walls: V3[][] = []
   const band = style.wallBandMm
   const over = style.wallOverMm
-  walls.push([
-    z0(frontW, 0, -over),
-    z0(frontW + band, 0, -over),
-    z0(frontW + band, 0, h + over),
-    z0(frontW, 0, h + over),
-  ])
-  walls.push([
-    z0(0, sideW, -over),
-    z0(-band, sideW, -over),
-    z0(-band, sideW, h + over),
-    z0(0, sideW, h + over),
-  ])
+  walls.push(sideOnRight
+    ? [z0(0, 0, -over), z0(-band, 0, -over), z0(-band, 0, h + over), z0(0, 0, h + over)]
+    : [z0(frontW, 0, -over), z0(frontW + band, 0, -over), z0(frontW + band, 0, h + over), z0(frontW, 0, h + over)])
+  walls.push(sideOnRight
+    ? [z0(frontW, sideW, -over), z0(frontW + band, sideW, -over), z0(frontW + band, sideW, h + over), z0(frontW, sideW, h + over)]
+    : [z0(0, sideW, -over), z0(-band, sideW, -over), z0(-band, sideW, h + over), z0(0, sideW, h + over)])
 
   const dims: Model["dims"] = [
     { a: z0(0, 0, 0), b: z0(frontW, 0, 0), text: String(frontW), offset: -34 },
-    { a: z0(frontW, 0, 0), b: z0(frontW, 0, h), text: String(h), offset: -14 },
-    { a: z0(0, 0, 0), b: z0(0, sideW, 0), text: String(sideW), offset: 16, along: 0.72 },
+    sideOnRight
+      ? { a: z0(0, 0, 0), b: z0(0, 0, h), text: String(h), offset: 14 }
+      : { a: z0(frontW, 0, 0), b: z0(frontW, 0, h), text: String(h), offset: -14 },
+    sideOnRight
+      ? { a: z0(frontW, 0, 0), b: z0(frontW, sideW, 0), text: String(sideW), offset: -16, along: 0.72 }
+      : { a: z0(0, 0, 0), b: z0(0, sideW, 0), text: String(sideW), offset: 16, along: 0.72 },
   ]
   if (glass.frontDoor != null) {
-    dims.push({ a: z0(0, 0, 0), b: z0(glass.frontDoor, 0, 0), text: trimNum(glass.frontDoor), offset: -18 })
-    const fixedStart = frontW - glass.frontFixed
-    dims.push({ a: z0(fixedStart, 0, 0), b: z0(frontW, 0, 0), text: trimNum(glass.frontFixed), offset: -18 })
+    const door0 = sideOnRight ? frontW - glass.frontDoor : 0
+    const fixed0 = sideOnRight ? 0 : frontW - glass.frontFixed
+    dims.push({ a: z0(door0, 0, 0), b: z0(door0 + glass.frontDoor, 0, 0), text: trimNum(glass.frontDoor), offset: -18 })
+    dims.push({ a: z0(fixed0, 0, 0), b: z0(fixed0 + glass.frontFixed, 0, 0), text: trimNum(glass.frontFixed), offset: -18 })
   }
   const towelLabels: Model["extraLabels"] = []
   let listed: { handle: Model["handle"]; grips: Seg[] } | null = null
@@ -937,20 +945,20 @@ function resolveCorner(sketch: Sketch): Model {
     for (const wall of walls) for (const point of wall) if (point.z > h) point.z = h
     const land = support.bars.find((bar) => bar.profile === "tube" || bar.profile === "stabilizer")
     const reach = Math.max(faceDepthMm, (land?.b.y ?? seatAlongMm) + 120)
-    wallFaces.push({ points: innerFace({ x: frontW, y: 0 }, { x: 0, y: 1 }, h, Math.min(sideW - 20, reach)) })
+    wallFaces.push({ points: innerFace({ x: sideOnRight ? 0 : frontW, y: 0 }, { x: 0, y: 1 }, h, Math.min(sideW - 20, reach)) })
   }
   if (cornerMode === "wall_90") {
     for (const wall of walls) for (const point of wall) if (point.z > h) point.z = h
-    wallFaces.push({ points: bandFace({ x: 0, y: sideW }, { x: frontW, y: sideW }, h) })
+    wallFaces.push({ points: bandFace(sideOnRight ? { x: frontW, y: sideW } : { x: 0, y: sideW }, sideOnRight ? { x: 0, y: sideW } : { x: frontW, y: sideW }, h) })
   }
 
   return emptyRest({
-    depthSign: -1,
+    depthSign: sideOnRight ? 1 : -1,
     height: h,
     panes,
     walls,
     wallFaces,
-    joint: { a: z0(0, 0, 0), b: z0(0, 0, h) },
+    joint: sideOnRight ? { a: z0(frontW, 0, 0), b: z0(frontW, 0, h) } : { a: z0(0, 0, 0), b: z0(0, 0, h) },
     dims,
     track,
     trackNear,

@@ -258,7 +258,8 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
       const knob = dim.knobAt.y < 80 ? frontKnobPaper : sideKnobPaper
       if (knob) {
         const floor = Math.max(...["front-door", "return-door"].flatMap((id) => (polygonById(parts, id) ?? []).map((point) => point.y)))
-        parts.push(paperHeightDim(knob, floor, dim.text, dim.knobAt.y < 80 ? 1 : -1))
+        const sideOnRight = model.panes.some((pane) => pane.role === "return" && pane.a.x > 100)
+        parts.push(paperHeightDim(knob, floor, dim.text, dim.knobAt.y < 80 ? (sideOnRight ? -1 : 1) : -1))
         continue
       }
     }

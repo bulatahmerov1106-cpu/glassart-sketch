@@ -269,12 +269,6 @@ function SizeStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange: (
   }
   const setClosedSpan = (width: number) => {
     const next = { ...sketch.corner }
-    if (corner?.doorSide === "return") {
-      delete next.frontDoor
-      next.frontFixed = width
-      onChange({ ...sketch, corner: next, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })
-      return
-    }
     delete next.sideDoor
     next.sideFixed = width
     onChange({ ...sketch, corner: next, return: { panels: [{ kind: "fixed", width }], wall_far: true } })
@@ -374,11 +368,11 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
           <Toggle value={doors} options={[["2", "Две двери"], ["1", "Одна дверь"]]} onChange={(next) => onChange(setCornerDoors(sketch, next === "1" ? 1 : 2))} />
         </Field>
         {doors === "1" && (
-          <Field label="Дверь">
+          <Field label="Боковое глухое">
             <Toggle value={side} options={[["return", "Слева"], ["front", "Справа"]]} onChange={(next) => onChange(setCornerDoors(sketch, 1, next as "front" | "return"))} />
           </Field>
         )}
-        <p className="text-sm text-[#3f3a34]">{doors === "1" ? "Слева — бок, справа — фронт. На выбранной стороне глухое и створка, на другой только глухое." : "На каждой стороне своя глухая и своя створка."} Ширину каждого стекла вводите на следующем шаге.</p>
+        <p className="text-sm text-[#3f3a34]">{doors === "1" ? "Дверь всегда во фронте. Выберите, с какой стороны боковое глухое стекло." : "На каждой стороне своя глухая и своя створка."} Ширину каждого стекла вводите на следующем шаге.</p>
       </div>
     )
   }
@@ -450,7 +444,7 @@ function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sk
   if (sketch.layout === "corner_slide") {
     if (sketch.corner?.doors === 1) {
       const where = sketch.corner.doorSide === "return" ? "слева" : "справа"
-      return <p className="text-sm text-[#3f3a34]">Одна дверь {where}. Она едет к своей глухой. На другой стороне только глухое.</p>
+      return <p className="text-sm text-[#3f3a34]">Дверь во фронте и едет к своей глухой. Боковое глухое {where}.</p>
     }
     return <p className="text-sm text-[#3f3a34]">Две двери стоят у угла и едут в противоположные стороны, каждая к своей глухой.</p>
   }
