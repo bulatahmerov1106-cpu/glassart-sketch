@@ -712,17 +712,26 @@ export function cornerGlasses(sketch: Sketch): {
   const frontDoorStored = sketch.corner?.frontDoor
   const sideFixedStored = sketch.corner?.sideFixed
   const sideDoorStored = sketch.corner?.sideDoor
-  const frontFixed = frontFixedStored ?? frontDerived.fixed
-  const frontDoor = frontDoorStored ?? frontDerived.door
-  const sideFixed = sideFixedStored ?? sideDerived.fixed
-  const sideDoor = sideDoorStored ?? sideDerived.door
-  const frontSpan = frontFixedStored == null && frontDoorStored == null ? frontPanel : frontFixed + frontDoor - overlap
-  const sideSpan = sideFixedStored == null && sideDoorStored == null ? sidePanel : sideFixed + sideDoor - overlap
+  const front = glassPair(frontFixedStored, frontDoorStored, frontDerived, frontPanel, overlap)
+  const side = glassPair(sideFixedStored, sideDoorStored, sideDerived, sidePanel, overlap)
   const doors: 1 | 2 = sketch.corner?.doors === 1 ? 1 : 2
   const doorSide = sketch.corner?.doorSide === "return" ? "return" : "front"
-  if (doors === 2) return { doors, doorSide, frontFixed, frontDoor, frontSpan, sideFixed, sideDoor, sideSpan }
-  if (doorSide === "return") return { doors, doorSide, frontFixed: frontSpan, frontDoor: null, frontSpan, sideFixed, sideDoor, sideSpan }
-  return { doors, doorSide, frontFixed, frontDoor, frontSpan, sideFixed: sideSpan, sideDoor: null, sideSpan }
+  if (doors === 2) {
+    return { doors, doorSide, frontFixed: front.fixed, frontDoor: front.door, frontSpan: front.span, sideFixed: side.fixed, sideDoor: side.door, sideSpan: side.span }
+  }
+  if (doorSide === "return") {
+    const closed = frontDoorStored == null ? (frontFixedStored ?? frontPanel) : front.span
+    return { doors, doorSide, frontFixed: closed, frontDoor: null, frontSpan: closed, sideFixed: side.fixed, sideDoor: side.door, sideSpan: side.span }
+  }
+  const closed = sideDoorStored == null ? (sideFixedStored ?? sidePanel) : side.span
+  return { doors, doorSide, frontFixed: front.fixed, frontDoor: front.door, frontSpan: front.span, sideFixed: closed, sideDoor: null, sideSpan: closed }
+}
+
+function glassPair(storedFixed: number | undefined, storedDoor: number | undefined, derived: { fixed: number; door: number }, panel: number, overlap: number) {
+  if (storedFixed == null && storedDoor == null) return { fixed: derived.fixed, door: derived.door, span: panel }
+  const fixed = storedFixed ?? 400
+  const door = storedDoor ?? 600
+  return { fixed, door, span: fixed + door - overlap }
 }
 
 function resolveCorner(sketch: Sketch): Model {
@@ -859,7 +868,7 @@ function resolveCorner(sketch: Sketch): Model {
   let listed: { handle: Model["handle"]; grips: Seg[] } | null = null
   if (sketch.handles) listed = applyHandleList(sketch, panes, dims, towelLabels)
   else annotateHardware(dims, towelLabels, hardware, doors, fixedFor, sketch)
-  const support = cornerSupport(sketch, h, frontW, sideW)
+  const support = cornerSupport(sketch, h, frontW, sideW, glass.frontFixed)
   if (support.wall) walls.push(support.wall)
   const cornerMode = sketch.bar?.mode ?? "none"
   const wallFaces: WallFace[] = []
@@ -908,7 +917,7 @@ function resolveCorner(sketch: Sketch): Model {
   })
 }
 
-function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number): {
+function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number, fixedWidth: number): {
   bars: Seg[]
   fittings: Model["fittings"]
   cornerJoint: V3 | null
@@ -936,8 +945,7 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
     }
   }
   if (mode === "wall_90" || mode === "wall_45") {
-    const fixed = frontW / cornerSlide.fixedDivisor
-    const bar = frontBrace(mode, frontW - fixed, frontW, frontW, h, sideW, true)
+    const bar = frontBrace(mode, frontW - fixedWidth, frontW, frontW, h, sideW, true)
     return {
       bars: [bar],
       fittings: [
@@ -950,8 +958,7 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
     }
   }
   if (mode === "stabilizer") {
-    const fixed = frontW / cornerSlide.fixedDivisor
-    const reach = Math.min(260, fixed - 8)
+    const reach = Math.min(260, fixedWidth - 8)
     const joint = z0(frontW, 0, h)
     const plate = seatOnFace({ x: frontW, y: 0 }, { x: 0, y: 1 }, h)
     return {

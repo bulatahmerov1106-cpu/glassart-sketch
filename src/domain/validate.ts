@@ -1,5 +1,5 @@
 import { handleLimits } from "@/config"
-import { cornerGlasses, resolve, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import { resolve, slidingOverall } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
 export type IssueCode = "E-REQ" | "E-POS" | "E-RANGE" | "E-CFG"
@@ -146,14 +146,6 @@ export function warnings(sketch: Sketch): string[] {
     if (overall > 0 && (overall < 1100 || overall > 2000)) {
       notes.push("Ширина раздвижной вне обычных 1100–2000 мм. Это подсказка, не ошибка.")
     }
-    const glass = slidingGlassWidth(sketch)
-    if (glass != null) notes.push(`Стекло створки = проём + нахлёст = ${glass} мм.`)
-  }
-  if (sketch.layout === "corner_slide") {
-    const glass = cornerGlasses(sketch)
-    const front = glass.frontDoor == null ? `глухая ${glass.frontFixed} мм` : `глухая ${glass.frontFixed} мм, дверь ${glass.frontDoor} мм`
-    const side = glass.sideDoor == null ? `глухая ${glass.sideFixed} мм` : `глухая ${glass.sideFixed} мм, дверь ${glass.sideDoor} мм`
-    notes.push(`Фронт: ${front}. Бок: ${side}.`)
   }
   return notes
 }

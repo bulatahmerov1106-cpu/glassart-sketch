@@ -416,6 +416,15 @@ test("угловая раздвижная 900×900 с одной дверью", 
   assert.equal(glass.sideDoor, 490)
   assert.equal(dimensionConflicts(renderSheet(sideDoor)).length, 0)
   assert.equal(dimensionConflicts(frontSvg).length, 0)
+  const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
+  assert.match(ui, /Глухая фронт, мм/)
+  assert.match(ui, /Дверь фронт, мм/)
+  assert.match(ui, /Глухая бок, мм/)
+  assert.match(ui, /Дверь бок, мм/)
+  assert.match(ui, /\["return", "Слева"\]/)
+  assert.match(ui, /\["front", "Справа"\]/)
+  assert.equal(ui.includes("Фронт А"), false)
+  assert.equal(ui.includes("минус нахлёст"), false)
 })
 
 test("ручка раздвижной у ведущего края, не по центру", () => {
