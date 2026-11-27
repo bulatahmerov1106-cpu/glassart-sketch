@@ -193,20 +193,8 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     const tube = bar.profile === "tube"
     const width = tube ? Math.max(style.barStroke, 1.9) : style.barStroke
     const cap = tube ? "round" : "butt"
-    let pa = a
-    let pb = b
-    if (tube) {
-      const onEdge = at({ ...bar.a, z: model.height }, bar.wing)
-      const up = { x: a.x - onEdge.x, y: a.y - onEdge.y }
-      const got = Math.hypot(up.x, up.y)
-      const need = width / 2 + 2.1
-      if (got > 0.2 && got < need) {
-        const k = (need - got) / got
-        const shift = { x: up.x * k, y: up.y * k }
-        pa = { x: a.x + shift.x, y: a.y + shift.y }
-        pb = { x: b.x + shift.x, y: b.y + shift.y }
-      }
-    }
+    const pa = a
+    const pb = b
     parts.push(
       `<line data-part="finish-edge" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="${metal.stroke}" stroke-width="${width + 0.55}" stroke-linecap="${cap}"/>`,
     )
@@ -222,7 +210,7 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     if (fit.profile === "stabilizer") continue
     const p = at(fit.at, fit.wing)
     if (fit.profile === "clamp") {
-      parts.push(edgeClamp(fit.at, fit.wing, at, model.height, metal))
+      parts.push(edgeClamp(fit.at, fit.wing, at, model.height))
       continue
     }
     if (fit.profile === "flange") {
@@ -325,6 +313,7 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
       for (const match of parts.join("\n").matchAll(/<line\b([^>]*data-part="leader"[^>]*)\/>/g)) {
         if (segmentHitsBox(attrNum(match[1], "x1"), attrNum(match[1], "y1"), attrNum(match[1], "x2"), attrNum(match[1], "y2"), box)) return true
       }
+      if (extra.text.includes("кромку") && leaderHitsDoor(p, point, parts.join("\n"))) return true
       return false
     }
     if (crowded(spot)) {
@@ -342,7 +331,8 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
       }
     }
     const gap = Math.hypot(spot.x - p.x, spot.y - p.y)
-    if (extra.leader && gap > block.w * 0.55) {
+    const crossesDoor = extra.text.includes("кромку") && leaderHitsDoor(p, spot, parts.join("\n"))
+    if (extra.leader && !crossesDoor && gap > block.w * 0.55) {
       const leader = leaderToBox(p, spot, block.w, block.h)
       if (leader) parts.push(leader)
     }
@@ -920,39 +910,13 @@ function hiddenDoorEdges(model: Model): { a: V3; b: V3 }[] {
   return edges
 }
 
-function paperSpan(v: P2, min: number): P2 {
-  const len = Math.hypot(v.x, v.y) || 1
-  return { x: v.x / len * Math.max(len, min), y: v.y / len * Math.max(len, min) }
-}
-
-function edgeClamp(at: V3, wing: "right" | undefined, project: (v: V3, wing?: "right") => P2, glassTop: number, metal: Metal): string {
-  const edge = project({ x: at.x, y: at.y, z: glassTop }, wing)
-  const foot = project({ x: at.x, y: at.y, z: glassTop - style.edgeGripMm }, wing)
-  const crownZ = Math.max(at.z, glassTop) + style.tubeAboveMm
-  const crown = project({ x: at.x, y: at.y, z: crownZ }, wing)
-  const along = Math.abs(at.y) < 12 ? { x: 9, y: 0 } : { x: 0, y: 9 }
-  const side = project({ x: at.x + along.x, y: at.y + along.y, z: glassTop }, wing)
-  const across = paperSpan({ x: side.x - edge.x, y: side.y - edge.y }, 2.3)
-  const down = paperSpan({ x: foot.x - edge.x, y: foot.y - edge.y }, 5.4)
-  const up = paperSpan({ x: crown.x - edge.x, y: crown.y - edge.y }, 4.2)
-  const normal = Math.abs(at.y) < 12 ? { x: 0, y: style.thicknessVisualMm * 0.7 } : { x: style.thicknessVisualMm * 0.7, y: 0 }
-  const far = project({ x: at.x + normal.x, y: at.y + normal.y, z: glassTop }, wing)
-  const shift = paperSpan({ x: far.x - edge.x, y: far.y - edge.y }, 1.5)
-  const farEdge = { x: edge.x + shift.x, y: edge.y + shift.y }
-  const saddle = uClip(edge, down, across, up, metal, 0.85)
-  const back = uClip(farEdge, down, across, up, metal, 0.6)
-  return `${back}${saddle}`
-}
-
-function uClip(edge: P2, down: P2, across: P2, up: P2, metal: Metal, weight: number): string {
-  const left = { x: edge.x - across.x, y: edge.y - across.y }
-  const right = { x: edge.x + across.x, y: edge.y + across.y }
-  const topL = { x: left.x + up.x, y: left.y + up.y }
-  const topR = { x: right.x + up.x, y: right.y + up.y }
-  const footL = { x: left.x + down.x, y: left.y + down.y }
-  const footR = { x: right.x + down.x, y: right.y + down.y }
-  const pts = [footL, topL, topR, footR].map((p) => `${n(p.x)},${n(p.y)}`).join(" ")
-  return `<polyline data-part="clamp" fill="none" stroke="${metal.stroke}" stroke-width="${n(weight)}" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`
+function edgeClamp(at: V3, wing: "right" | undefined, project: (v: V3, wing?: "right") => P2, glassTop: number): string {
+  const half = style.connectorAlongMm / 2
+  const along = Math.abs(at.y) < 12 ? { x: half, y: 0 } : { x: 0, y: half }
+  const z1 = glassTop + style.connectorRiseMm
+  const corner = (sx: number, z: number) => project({ x: at.x + along.x * sx, y: at.y + along.y * sx, z }, wing)
+  const pts = [corner(-1, glassTop), corner(1, glassTop), corner(1, z1), corner(-1, z1)]
+  return `<polygon data-part="clamp" points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="#111111" stroke="#111111" stroke-width="0.15"/>`
 }
 
 function planClamp(tube: { a: V3; b: V3 }, glass: { a: { x: number; y: number }; b: { x: number; y: number } }[], map: (p: { x: number; y: number }) => P2): string {
@@ -975,13 +939,14 @@ function planClamp(tube: { a: V3; b: V3 }, glass: { a: { x: number; y: number };
   }
   if (bestD > 40) return ""
   const p = map(best)
-  const p2 = map({ x: best.x + dir.x, y: best.y + dir.y })
-  const along = unit({ x: p2.x - p.x, y: p2.y - p.y })
-  const nrm = { x: -along.y, y: along.x }
-  const hw = 1.55
-  const hh = 1.45
-  const corner = (sx: number, sy: number) => `${n(p.x + along.x * hw * sx + nrm.x * hh * sy)},${n(p.y + along.y * hw * sx + nrm.y * hh * sy)}`
-  return `<polygon data-part="plan" data-plan="clamp" points="${corner(1, 1)} ${corner(-1, 1)} ${corner(-1, -1)} ${corner(1, -1)}" fill="#8E99A4" stroke="#5C6770" stroke-width="0.25"/>`
+  const glassDir = unit(dir)
+  const halfAlong = map({ x: best.x + glassDir.x * (style.connectorAlongMm / 2), y: best.y + glassDir.y * (style.connectorAlongMm / 2) })
+  const norm = { x: -glassDir.y, y: glassDir.x }
+  const halfAcross = map({ x: best.x + norm.x * 9, y: best.y + norm.y * 9 })
+  const alongV = { x: halfAlong.x - p.x, y: halfAlong.y - p.y }
+  const acrossV = { x: halfAcross.x - p.x, y: halfAcross.y - p.y }
+  const corner = (sx: number, sy: number) => `${n(p.x + alongV.x * sx + acrossV.x * sy)},${n(p.y + alongV.y * sx + acrossV.y * sy)}`
+  return `<polygon data-part="plan" data-plan="clamp" points="${corner(1, 1)} ${corner(-1, 1)} ${corner(-1, -1)} ${corner(1, -1)}" fill="#111111" stroke="#111111" stroke-width="0.15"/>`
 }
 
 function paneId(pane: Model["panes"][number], index: number): string {
@@ -1538,6 +1503,22 @@ function lineHit(origin: P2, dir: P2, other: P2, otherDir: P2): P2 | null {
   if (Math.abs(den) < 1e-6) return null
   const t = ((other.x - origin.x) * otherDir.y - (other.y - origin.y) * otherDir.x) / den
   return { x: origin.x + dir.x * t, y: origin.y + dir.y * t }
+}
+
+function leaderHitsDoor(anchor: P2, spot: P2, svg: string): boolean {
+  for (const match of svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
+    if (!/дверь/i.test(match[2])) continue
+    const attrs = match[1]
+    const x = attrNum(attrs, "x")
+    const y = attrNum(attrs, "y")
+    const rawW = attrNum(attrs, "data-box-w")
+    const rawH = attrNum(attrs, "data-box-h")
+    const upright = Math.abs(Number(/data-rotate="([^"]+)"/.exec(attrs)?.[1] ?? 0)) % 180 === 90
+    const w = upright ? rawH : rawW
+    const h = upright ? rawW : rawH
+    if (segmentHitsBox(anchor.x, anchor.y, spot.x, spot.y, { x: x - w / 2, y: y - h / 2, w, h })) return true
+  }
+  return false
 }
 
 function leaderToBox(anchor: P2, spot: P2, boxW: number, boxH: number): string {
