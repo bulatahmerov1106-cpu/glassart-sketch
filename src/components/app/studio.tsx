@@ -11,7 +11,7 @@ import { parseMillimetres } from "@/domain/millimetres"
 import { viewName } from "@/domain/filename"
 import { autoHingeCount } from "@/domain/hinges"
 import { parseSketch } from "@/domain/parse"
-import { cornerSideGlass, slidingOverall, swingBarOffset } from "@/domain/resolve"
+import { cornerGlasses, slidingOverall, swingBarOffset } from "@/domain/resolve"
 import { STEPS } from "@/domain/steps"
 import type { BarMode, HandleSpec, HandleType, Layout, Panel, Side, Sketch } from "@/domain/types"
 import { validate, warnings } from "@/domain/validate"
@@ -202,7 +202,7 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
           ["U", "П-образная", "Фронт и две боковые глухие, сзади стена."],
           ["trapezoid", "Трапеция", "Две боковые глухие и фронт, углы 135°."],
           ["slide_line", "Раздвижная в линию", "Одна глухая и одна дверь, нахлёст с одной стороны."],
-          ["corner_slide", "Раздвижная Г-образная", "На каждой стороне глухая у стены и створка к углу. Створки сходятся в углу."],
+          ["corner_slide", "Раздвижная Г-образная", "Одна или две створки. Глухая у стены, створка к углу."],
           ["walkin", "Walk-in", "Одна глухая панель со штангой."],
         ] as const).map(([id, title, hint]) => (
           <button key={id} type="button" aria-pressed={sketch.layout === id} onClick={() => onChange(applyLayout(sketch, id))} className={`flex gap-3 rounded-xl border px-4 py-3 text-left ${sketch.layout === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"}`}>
@@ -254,33 +254,53 @@ function glassLabel(sketch: Sketch, index: number): string {
 
 function SizeStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange: (next: Sketch) => void; onEditing: (on: boolean) => void }) {
   const overlap = sketch.slide?.overlap_mm ?? slideCfg.overlap_mm
-  const frontGlass = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
-  const sideGlass = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
-  const cornerFrontFixed = sketch.corner?.frontFixed ?? frontGlass.fixed
-  const cornerFrontDoor = sketch.corner?.frontDoor ?? frontGlass.door
-  const cornerSideFixed = sketch.corner?.sideFixed ?? sideGlass.fixed
-  const cornerSideDoor = sketch.corner?.sideDoor ?? sideGlass.door
-  const setCorner = (patch: Partial<NonNullable<Sketch["corner"]>>) => onChange({
-    ...sketch,
-    corner: {
-      ...sketch.corner,
-      frontFixed: sketch.corner?.frontFixed ?? frontGlass.fixed,
-      frontDoor: sketch.corner?.frontDoor ?? frontGlass.door,
-      sideFixed: sketch.corner?.sideFixed ?? sideGlass.fixed,
-      sideDoor: sketch.corner?.sideDoor ?? sideGlass.door,
-      ...patch,
-    },
-  })
+  const corner = sketch.layout === "corner_slide" ? cornerGlasses(sketch) : null
+  const setCornerSide = (side: "front" | "return", patch: { fixed?: number; door?: number }) => {
+    const glass = cornerGlasses(sketch)
+    const next = { ...sketch.corner }
+    if (side === "front") {
+      next.frontFixed = patch.fixed ?? glass.frontFixed
+      next.frontDoor = patch.door ?? glass.frontDoor ?? undefined
+    } else {
+      next.sideFixed = patch.fixed ?? glass.sideFixed
+      next.sideDoor = patch.door ?? glass.sideDoor ?? undefined
+    }
+    onChange({ ...sketch, corner: next })
+  }
+  const setClosedSpan = (width: number) => {
+    const next = { ...sketch.corner }
+    if (corner?.doorSide === "return") {
+      delete next.frontFixed
+      delete next.frontDoor
+      onChange({ ...sketch, corner: next, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })
+      return
+    }
+    delete next.sideFixed
+    delete next.sideDoor
+    onChange({ ...sketch, corner: next, return: { panels: [{ kind: "fixed", width }], wall_far: true } })
+  }
   return (
     <div className="grid gap-4">
       <MmField label="Высота стекла, мм" value={sketch.height} onEditing={onEditing} onChange={(height) => onChange({ ...sketch, height })} />
-      {sketch.layout === "corner_slide" ? (
+      {corner ? (
         <>
-          <MmField label="Глухая фронта, мм" value={cornerFrontFixed} onEditing={onEditing} onChange={(frontFixed) => setCorner({ frontFixed })} />
-          <MmField label="Дверь фронта, мм" value={cornerFrontDoor} onEditing={onEditing} onChange={(frontDoor) => setCorner({ frontDoor })} />
-          <MmField label="Глухая бока, мм" value={cornerSideFixed} onEditing={onEditing} onChange={(sideFixed) => setCorner({ sideFixed })} />
-          <MmField label="Дверь бока, мм" value={cornerSideDoor} onEditing={onEditing} onChange={(sideDoor) => setCorner({ sideDoor })} />
-          <p className="text-sm text-[#3f3a34]">Фронт {cornerFrontFixed + cornerFrontDoor - cornerSlide.overlap_mm} мм, бок {cornerSideFixed + cornerSideDoor - cornerSlide.overlap_mm} мм. Это сумма стёкол минус нахлёст {cornerSlide.overlap_mm} мм, на лист он не выносится.</p>
+          {corner.frontDoor == null ? (
+            <MmField label="Глухая фронта, мм" value={corner.frontSpan} onEditing={onEditing} onChange={setClosedSpan} />
+          ) : (
+            <>
+              <MmField label="Глухая фронта, мм" value={corner.frontFixed} onEditing={onEditing} onChange={(fixed) => setCornerSide("front", { fixed })} />
+              <MmField label="Дверь фронта, мм" value={corner.frontDoor} onEditing={onEditing} onChange={(door) => setCornerSide("front", { door })} />
+            </>
+          )}
+          {corner.sideDoor == null ? (
+            <MmField label="Глухая бока, мм" value={corner.sideSpan} onEditing={onEditing} onChange={setClosedSpan} />
+          ) : (
+            <>
+              <MmField label="Глухая бока, мм" value={corner.sideFixed} onEditing={onEditing} onChange={(fixed) => setCornerSide("return", { fixed })} />
+              <MmField label="Дверь бока, мм" value={corner.sideDoor} onEditing={onEditing} onChange={(door) => setCornerSide("return", { door })} />
+            </>
+          )}
+          <p className="text-sm text-[#3f3a34]">Фронт {corner.frontSpan} мм, бок {corner.sideSpan} мм. {corner.doors === 1 ? "На стороне без двери одно глухое во всю сторону." : `Это сумма стёкол минус нахлёст ${cornerSlide.overlap_mm} мм, на лист он не выносится.`}</p>
         </>
       ) : sketch.layout === "slide_line" && sketch.slide ? (
         <>
@@ -346,7 +366,21 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
     )
   }
   if (sketch.layout === "corner_slide") {
-    return <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)} Нахлёст на лист не выносится. Треки сходятся в углу соединителем 90°. Штангу выбирают на шаге фурнитуры.</p>
+    const doors = sketch.corner?.doors === 1 ? "1" : "2"
+    const side = sketch.corner?.doorSide === "return" ? "return" : "front"
+    return (
+      <div className="space-y-3">
+        <Field label="Двери">
+          <Toggle value={doors} options={[["2", "Две двери"], ["1", "Одна дверь"]]} onChange={(next) => onChange(setCornerDoors(sketch, next === "1" ? 1 : 2))} />
+        </Field>
+        {doors === "1" && (
+          <Field label="Дверь">
+            <Toggle value={side} options={[["front", "На фронте"], ["return", "На боку"]]} onChange={(next) => onChange(setCornerDoors(sketch, 1, next as "front" | "return"))} />
+          </Field>
+        )}
+        <p className="text-sm text-[#3f3a34]">{doors === "1" ? "На выбранной стороне глухое и створка. На другой — только глухое во всю сторону." : "На каждой стороне глухая у стены и створка к углу. Треки сходятся в углу."} Нахлёст на лист не выносится.</p>
+      </div>
+    )
   }
   if (sketch.layout === "niche") {
     const scheme = nicheScheme(sketch)
@@ -414,7 +448,11 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
 function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
   if (sketch.layout === "walkin") return <p className="text-sm">У открытой панели нет двери. Этот шаг пропускается.</p>
   if (sketch.layout === "corner_slide") {
-    return <p className="text-sm text-[#3f3a34]">Двери стоят у угла и едут в противоположные стороны, каждая к своей глухой.</p>
+    if (sketch.corner?.doors === 1) {
+      const where = sketch.corner.doorSide === "return" ? "на боку" : "на фронте"
+      return <p className="text-sm text-[#3f3a34]">Одна дверь {where}. Она стоит у угла и едет к своей глухой. На другой стороне только глухое.</p>
+    }
+    return <p className="text-sm text-[#3f3a34]">Две двери стоят у угла и едут в противоположные стороны, каждая к своей глухой.</p>
   }
   if (sketch.layout === "slide_line" && sketch.slide) {
     const door = sketch.slide.fixed_side === "right" ? "слева" : "справа"
@@ -506,8 +544,8 @@ function HardwareStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChang
       )}
       {sketch.layout === "corner_slide" && (
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={sketch.corner?.bottom_u_profile !== false} onChange={(event) => onChange({ ...sketch, corner: { bottom_u_profile: event.target.checked } })} />
-          Нижний П-профиль на обеих сторонах
+          <input type="checkbox" checked={sketch.corner?.bottom_u_profile !== false} onChange={(event) => onChange({ ...sketch, corner: { ...sketch.corner, bottom_u_profile: event.target.checked } })} />
+          {sketch.corner?.doors === 1 ? "Нижний П-профиль на стороне двери" : "Нижний П-профиль на обеих сторонах"}
         </label>
       )}
     </div>
@@ -628,10 +666,20 @@ function mirrorReturn(sketch: Sketch, side: Side): Sketch {
   return next
 }
 
-function cornerHint(sketch: Sketch): string {
-  const front = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
-  const side = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
-  return `Глухая = сторона / ${cornerSlide.fixedDivisor}: фронт ${front.fixed} мм, бок ${side.fixed} мм. Дверь = глухая + ${cornerSlide.overlap_mm}: фронт ${front.door} мм, бок ${side.door} мм.`
+function setCornerDoors(sketch: Sketch, doors: 1 | 2, doorSide?: "front" | "return"): Sketch {
+  const next: Sketch = {
+    ...sketch,
+    corner: {
+      ...sketch.corner,
+      doors,
+      doorSide: doors === 1 ? (doorSide ?? sketch.corner?.doorSide ?? "front") : sketch.corner?.doorSide,
+    },
+  }
+  if (next.handles) {
+    const ids = new Set(glassChoices(next).map((choice) => choice.id))
+    next.handles = next.handles.filter((handle) => ids.has(handle.target))
+  }
+  return next
 }
 
 function setDoorSide(sketch: Sketch, door: Side): Sketch {

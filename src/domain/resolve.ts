@@ -692,95 +692,143 @@ export function cornerSideGlass(width: number): { fixed: number; door: number } 
   return { fixed, door: fixed + cornerSlide.overlap_mm }
 }
 
+/** Стёкла угловой раздвижной. Одна дверь: на второй стороне только глухое во всю сторону. */
+export function cornerGlasses(sketch: Sketch): {
+  doors: 1 | 2
+  doorSide: "front" | "return"
+  frontFixed: number
+  frontDoor: number | null
+  frontSpan: number
+  sideFixed: number
+  sideDoor: number | null
+  sideSpan: number
+} {
+  const overlap = cornerSlide.overlap_mm
+  const frontPanel = sketch.front.panels[0]?.width ?? 0
+  const sidePanel = sketch.return?.panels[0]?.width ?? 0
+  const frontDerived = cornerSideGlass(frontPanel)
+  const sideDerived = cornerSideGlass(sidePanel)
+  const frontFixedStored = sketch.corner?.frontFixed
+  const frontDoorStored = sketch.corner?.frontDoor
+  const sideFixedStored = sketch.corner?.sideFixed
+  const sideDoorStored = sketch.corner?.sideDoor
+  const frontFixed = frontFixedStored ?? frontDerived.fixed
+  const frontDoor = frontDoorStored ?? frontDerived.door
+  const sideFixed = sideFixedStored ?? sideDerived.fixed
+  const sideDoor = sideDoorStored ?? sideDerived.door
+  const frontSpan = frontFixedStored == null && frontDoorStored == null ? frontPanel : frontFixed + frontDoor - overlap
+  const sideSpan = sideFixedStored == null && sideDoorStored == null ? sidePanel : sideFixed + sideDoor - overlap
+  const doors: 1 | 2 = sketch.corner?.doors === 1 ? 1 : 2
+  const doorSide = sketch.corner?.doorSide === "return" ? "return" : "front"
+  if (doors === 2) return { doors, doorSide, frontFixed, frontDoor, frontSpan, sideFixed, sideDoor, sideSpan }
+  if (doorSide === "return") return { doors, doorSide, frontFixed: frontSpan, frontDoor: null, frontSpan, sideFixed, sideDoor, sideSpan }
+  return { doors, doorSide, frontFixed, frontDoor, frontSpan, sideFixed: sideSpan, sideDoor: null, sideSpan }
+}
+
 function resolveCorner(sketch: Sketch): Model {
   const h = sketch.height
-  const overlap = cornerSlide.overlap_mm
-  const frontDerived = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
-  const sideDerived = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
-  const frontGlass = {
-    fixed: sketch.corner?.frontFixed ?? frontDerived.fixed,
-    door: sketch.corner?.frontDoor ?? frontDerived.door,
-  }
-  const sideGlass = {
-    fixed: sketch.corner?.sideFixed ?? sideDerived.fixed,
-    door: sketch.corner?.sideDoor ?? sideDerived.door,
-  }
-  const frontW = sketch.corner?.frontFixed == null && sketch.corner?.frontDoor == null
-    ? (sketch.front.panels[0]?.width ?? 0)
-    : frontGlass.fixed + frontGlass.door - overlap
-  const sideW = sketch.corner?.sideFixed == null && sketch.corner?.sideDoor == null
-    ? (sketch.return?.panels[0]?.width ?? 0)
-    : sideGlass.fixed + sideGlass.door - overlap
+  const glass = cornerGlasses(sketch)
+  const frontW = glass.frontSpan
+  const sideW = glass.sideSpan
   const doorForward = slideCfg.trackDepthMm
   const panes: Pane[] = []
-  panes.push({
-    id: "front-fixed",
-    kind: "fixed",
-    role: "front",
-    a: z0(frontW - frontGlass.fixed, 0, 0),
-    b: z0(frontW, 0, 0),
-    width: frontGlass.fixed,
-    label: `ширина стекла ${trimNum(frontGlass.fixed)}`,
-    labelAt: z0(frontW - frontGlass.fixed / 2, 0, h * 0.3),
-  })
-  panes.push({
-    id: "front-door",
-    kind: "sliding",
-    role: "front",
-    a: z0(0, doorForward, 0),
-    b: z0(frontGlass.door, doorForward, 0),
-    width: frontGlass.door,
-    label: `ширина двери ${trimNum(frontGlass.door)}`,
-    labelAt: z0(frontGlass.door * 0.86, doorForward, h * 0.62),
-  })
-  panes.push({
-    id: "return-fixed",
-    kind: "fixed",
-    role: "return",
-    a: z0(0, sideW - sideGlass.fixed, 0),
-    b: z0(0, sideW, 0),
-    width: sideGlass.fixed,
-    label: `ширина стекла ${trimNum(sideGlass.fixed)}`,
-    labelAt: z0(0, sideW - sideGlass.fixed * 0.28, h * 0.55),
-  })
-  panes.push({
-    id: "return-door",
-    kind: "sliding",
-    role: "return",
-    a: z0(doorForward, 0, 0),
-    b: z0(doorForward, sideGlass.door, 0),
-    width: sideGlass.door,
-    label: `ширина двери ${trimNum(sideGlass.door)}`,
-    labelAt: z0(doorForward, sideGlass.door * 0.5, h * 0.64),
-  })
+  if (glass.frontDoor == null) {
+    panes.push({
+      id: "front-fixed",
+      kind: "fixed",
+      role: "front",
+      a: z0(0, 0, 0),
+      b: z0(frontW, 0, 0),
+      width: glass.frontFixed,
+      label: `ширина стекла ${trimNum(glass.frontFixed)}`,
+      labelAt: z0(frontW * 0.55, 0, h * 0.42),
+    })
+  } else {
+    panes.push({
+      id: "front-fixed",
+      kind: "fixed",
+      role: "front",
+      a: z0(frontW - glass.frontFixed, 0, 0),
+      b: z0(frontW, 0, 0),
+      width: glass.frontFixed,
+      label: `ширина стекла ${trimNum(glass.frontFixed)}`,
+      labelAt: z0(frontW - glass.frontFixed / 2, 0, h * 0.3),
+    })
+    panes.push({
+      id: "front-door",
+      kind: "sliding",
+      role: "front",
+      a: z0(0, doorForward, 0),
+      b: z0(glass.frontDoor, doorForward, 0),
+      width: glass.frontDoor,
+      label: `ширина двери ${trimNum(glass.frontDoor)}`,
+      labelAt: z0(glass.frontDoor * 0.86, doorForward, h * 0.62),
+    })
+  }
+  if (glass.sideDoor == null) {
+    panes.push({
+      id: "return-fixed",
+      kind: "fixed",
+      role: "return",
+      a: z0(0, 0, 0),
+      b: z0(0, sideW, 0),
+      width: glass.sideFixed,
+      label: `ширина стекла ${trimNum(glass.sideFixed)}`,
+      labelAt: z0(0, sideW * 0.42, h * 0.55),
+    })
+  } else {
+    panes.push({
+      id: "return-fixed",
+      kind: "fixed",
+      role: "return",
+      a: z0(0, sideW - glass.sideFixed, 0),
+      b: z0(0, sideW, 0),
+      width: glass.sideFixed,
+      label: `ширина стекла ${trimNum(glass.sideFixed)}`,
+      labelAt: z0(0, sideW - glass.sideFixed * 0.28, h * 0.55),
+    })
+    panes.push({
+      id: "return-door",
+      kind: "sliding",
+      role: "return",
+      a: z0(doorForward, 0, 0),
+      b: z0(doorForward, glass.sideDoor, 0),
+      width: glass.sideDoor,
+      label: `ширина двери ${trimNum(glass.sideDoor)}`,
+      labelAt: z0(doorForward, glass.sideDoor * 0.5, h * 0.64),
+    })
+  }
 
   const rail = railFrame(h)
-  const track: Seg = { a: z0(rail.y, rail.y, rail.bottom), b: z0(frontW, rail.y, rail.bottom) }
-  const trackNear: Seg = { a: z0(rail.y, rail.y, rail.top), b: z0(frontW, rail.y, rail.top) }
-  const returnTrack: Seg = { a: z0(rail.y, rail.y, rail.bottom), b: z0(rail.y, sideW, rail.bottom) }
-  const returnTrackNear: Seg = { a: z0(rail.y, rail.y, rail.top), b: z0(rail.y, sideW, rail.top) }
+  const track: Seg | null = glass.frontDoor == null ? null : { a: z0(rail.y, rail.y, rail.bottom), b: z0(frontW, rail.y, rail.bottom) }
+  const trackNear: Seg | null = glass.frontDoor == null ? null : { a: z0(rail.y, rail.y, rail.top), b: z0(frontW, rail.y, rail.top) }
+  const returnTrack: Seg | null = glass.sideDoor == null ? null : { a: z0(rail.y, rail.y, rail.bottom), b: z0(rail.y, sideW, rail.bottom) }
+  const returnTrackNear: Seg | null = glass.sideDoor == null ? null : { a: z0(rail.y, rail.y, rail.top), b: z0(rail.y, sideW, rail.top) }
   const rollers = [
-    z0(frontGlass.door / 2, rail.y, rail.bottom),
-    z0(rail.y, sideGlass.door / 2, rail.bottom),
+    ...(glass.frontDoor == null ? [] : [z0(glass.frontDoor / 2, rail.y, rail.bottom)]),
+    ...(glass.sideDoor == null ? [] : [z0(rail.y, glass.sideDoor / 2, rail.bottom)]),
   ]
   const uOn = sketch.corner?.bottom_u_profile !== false
-  const uProfile = uOn ? { a: z0(0, 0, -22), b: z0(frontW, 0, -22) } : null
-  const returnUProfile = uOn ? { a: z0(0, 0, -22), b: z0(0, sideW, -22) } : null
+  const uProfile = uOn && glass.frontDoor != null ? { a: z0(0, 0, -22), b: z0(frontW, 0, -22) } : null
+  const returnUProfile = uOn && glass.sideDoor != null ? { a: z0(0, 0, -22), b: z0(0, sideW, -22) } : null
 
-  const sideRun = Math.min(160, sideGlass.door * 0.34)
-  const sideY0 = sideGlass.door * 0.48
-  const sideZ0 = h * 0.8
-  const sideZ1 = sideZ0 - projection.k * Math.sin((projection.angleDeg * Math.PI) / 180) * sideRun
-  const arrows: Seg[] = [
-    {
-      a: z0(frontGlass.door * 0.35, doorForward, h * 0.68),
-      b: z0(frontGlass.door * 0.35 + Math.min(180, frontGlass.door * 0.35), doorForward, h * 0.68),
-    },
-    {
+  const arrows: Seg[] = []
+  if (glass.frontDoor != null) {
+    arrows.push({
+      a: z0(glass.frontDoor * 0.35, doorForward, h * 0.68),
+      b: z0(glass.frontDoor * 0.35 + Math.min(180, glass.frontDoor * 0.35), doorForward, h * 0.68),
+    })
+  }
+  if (glass.sideDoor != null) {
+    const sideRun = Math.min(160, glass.sideDoor * 0.34)
+    const sideY0 = glass.sideDoor * 0.48
+    const sideZ0 = h * 0.8
+    const sideZ1 = sideZ0 - projection.k * Math.sin((projection.angleDeg * Math.PI) / 180) * sideRun
+    arrows.push({
       a: z0(doorForward, sideY0, sideZ0),
       b: z0(doorForward, sideY0 + sideRun, sideZ1),
-    },
-  ]
+    })
+  }
 
   const doors = panes.filter((pane) => pane.kind === "sliding")
   const fixedFor = (door: Pane) => panes.find((pane) => pane.kind === "fixed" && pane.role === door.role)
@@ -843,14 +891,17 @@ function resolveCorner(sketch: Sketch): Model {
     returnUProfile,
     slideArrows: arrows,
     bars: support.bars,
-    fittings: [...support.fittings, { at: z0(rail.y, rail.y, rail.bottom), size: 3.1 }],
+    fittings: [
+      ...support.fittings,
+      ...(track && returnTrack ? [{ at: z0(rail.y, rail.y, rail.bottom), size: 3.1 }] : []),
+    ],
     cornerJoint: support.cornerJoint,
     handle: listed?.handle ?? hardware.handle,
     grips: listed?.grips ?? hardware.grips,
     towel: null,
     extraLabels: [
-      { at: z0(frontW * 0.34, 0, h + 52), text: "трек" },
-      ...(uOn ? [{ at: z0(frontW * 0.82, 0, -22), text: "П-профиль", dy: -9 }] : []),
+      ...(track || returnTrack ? [{ at: track ? z0(frontW * 0.34, 0, h + 52) : z0(0, sideW * 0.34, h + 52), text: "трек" }] : []),
+      ...(uProfile || returnUProfile ? [{ at: uProfile ? z0(frontW * 0.82, 0, -22) : z0(0, sideW * 0.72, -22), text: "П-профиль", dy: -9 }] : []),
       ...towelLabels,
       ...(support.label ? [support.label] : []),
     ],

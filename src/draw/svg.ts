@@ -1,6 +1,6 @@
 import { projection, scaleSeries, sheet, style } from "@/config"
 import { glassOf, metalOf, type GlassTone, type Metal } from "@/domain/finish"
-import { resolve, slidingOverall, type Model, type V3 } from "@/domain/resolve"
+import { cornerGlasses, resolve, slidingOverall, type Model, type V3 } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
 type P2 = { x: number; y: number }
@@ -408,7 +408,10 @@ function header(sketch: Sketch): string {
   let title = "Glass Art   ·   Душевая перегородка"
   if (sketch.layout === "L") title += ` Г-образная 90°   ·   ${front}×${depth}×${sketch.height}`
   else if (sketch.layout === "walkin") title += ` Walk-in   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.height}`
-  else if (sketch.layout === "corner_slide") title += ` Раздвижная Г-образная   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.return?.panels[0]?.width ?? 0}×${sketch.height}`
+  else if (sketch.layout === "corner_slide") {
+    const glass = cornerGlasses(sketch)
+    title += ` Раздвижная Г-образная   ·   ${glass.frontSpan}×${glass.sideSpan}×${sketch.height}`
+  }
   else if (sketch.layout === "niche") title += ` Прямая распашная   ·   ${front}×${sketch.height}`
   else if (sketch.layout === "U") title += ` П-образная   ·   ${front}×${depth ?? 0}×${sketch.right?.panels[0]?.width ?? depth ?? 0}×${sketch.height}`
   else if (sketch.layout === "trapezoid") title += ` Трапеция   ·   ${sketch.trapezoid?.leftAlong ?? 0}×${sketch.trapezoid?.rightAlong ?? 0}×${front}×${sketch.height}`

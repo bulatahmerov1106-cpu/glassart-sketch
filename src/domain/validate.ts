@@ -1,5 +1,5 @@
 import { handleLimits } from "@/config"
-import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
+import { cornerGlasses, resolve, slidingGlassWidth, slidingOverall } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
 export type IssueCode = "E-REQ" | "E-POS" | "E-RANGE" | "E-CFG"
@@ -150,13 +150,10 @@ export function warnings(sketch: Sketch): string[] {
     if (glass != null) notes.push(`Стекло створки = проём + нахлёст = ${glass} мм.`)
   }
   if (sketch.layout === "corner_slide") {
-    const front = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
-    const side = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
-    const frontFixed = sketch.corner?.frontFixed ?? front.fixed
-    const frontDoor = sketch.corner?.frontDoor ?? front.door
-    const sideFixed = sketch.corner?.sideFixed ?? side.fixed
-    const sideDoor = sketch.corner?.sideDoor ?? side.door
-    notes.push(`Фронт: глухая ${frontFixed} мм, дверь ${frontDoor} мм. Бок: глухая ${sideFixed} мм, дверь ${sideDoor} мм.`)
+    const glass = cornerGlasses(sketch)
+    const front = glass.frontDoor == null ? `глухая ${glass.frontFixed} мм` : `глухая ${glass.frontFixed} мм, дверь ${glass.frontDoor} мм`
+    const side = glass.sideDoor == null ? `глухая ${glass.sideFixed} мм` : `глухая ${glass.sideFixed} мм, дверь ${glass.sideDoor} мм`
+    notes.push(`Фронт: ${front}. Бок: ${side}.`)
   }
   return notes
 }

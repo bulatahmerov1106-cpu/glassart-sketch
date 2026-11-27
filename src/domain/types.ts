@@ -55,6 +55,10 @@ export type Sketch = {
   }
   corner?: {
     bottom_u_profile?: boolean
+    /** 1 — дверь на одной стороне, 2 — по створке на каждой. Без поля это две двери. */
+    doors?: 1 | 2
+    /** Сторона единственной двери. */
+    doorSide?: "front" | "return"
     /** Явные ширины стёкол угловой раздвижной. Без них считаются из длины стороны. */
     frontFixed?: number
     frontDoor?: number

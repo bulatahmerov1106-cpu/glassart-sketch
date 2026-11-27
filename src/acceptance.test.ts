@@ -24,7 +24,7 @@ import { sideDepth } from "./domain/resolve-forms"
 import { parseMillimetres } from "./domain/millimetres"
 import { parseSketch } from "./domain/parse"
 import { enclosureOf, insideEnclosure } from "./domain/enclosure"
-import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
+import { cornerGlasses, cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
 import { pdfPageMm, pngPixelSize } from "./draw/paper"
@@ -374,6 +374,48 @@ test("угловая раздвижная 900×900: две двери к сво�
   assert.equal(svg.includes('data-part="hinge"'), false)
   assert.ok((svg.match(/data-part="track"/g) ?? []).length >= 2)
   assert.equal(validate(exampleCorner900).length, 0)
+})
+
+test("угловая раздвижная 900×900 с одной дверью", () => {
+  const frontDoor = structuredClone(exampleCorner900)
+  frontDoor.corner = { ...frontDoor.corner, doors: 1, doorSide: "front" }
+  const front = resolve(frontDoor)
+  assert.equal(front.panes.filter((pane) => pane.kind === "sliding").length, 1)
+  assert.equal(front.panes.filter((pane) => pane.kind === "fixed").length, 2)
+  const moving = front.panes.find((pane) => pane.kind === "sliding")
+  const frontFixed = front.panes.find((pane) => pane.kind === "fixed" && pane.role === "front")
+  const sideFixed = front.panes.find((pane) => pane.kind === "fixed" && pane.role === "return")
+  assert.equal(moving?.role, "front")
+  assert.equal(moving?.width, 490)
+  assert.equal(frontFixed?.width, 450)
+  assert.equal(sideFixed?.width, 900)
+  assert.ok(front.track && !front.returnTrack)
+  assert.ok(front.uProfile && !front.returnUProfile)
+  assert.equal(front.slideArrows.length, 1)
+  assert.equal(front.rollers.length, 1)
+  assert.equal(front.handle?.type === "knob" ? front.handle.at.length : 0, 1)
+  assert.equal(validate(frontDoor).length, 0)
+  const frontSvg = renderSheet(frontDoor)
+  assert.match(frontSvg, /Раздвижная Г-образная\s+·\s+900×900×2000/)
+  assert.equal((frontSvg.match(/data-part="track"/g) ?? []).length, 1)
+  assert.equal((frontSvg.match(/data-part="slide-arrow"/g) ?? []).length, 1)
+  assert.ok(texts(frontSvg).includes("ширина стекла 900"))
+  assert.equal(texts(frontSvg).filter((word) => word === "П-профиль").length, 1)
+
+  const sideDoor = structuredClone(exampleCorner900)
+  sideDoor.corner = { ...sideDoor.corner, doors: 1, doorSide: "return" }
+  const side = resolve(sideDoor)
+  assert.equal(side.panes.find((pane) => pane.kind === "sliding")?.role, "return")
+  assert.equal(side.panes.find((pane) => pane.kind === "fixed" && pane.role === "front")?.width, 900)
+  assert.ok(!side.track && side.returnTrack)
+  assert.ok(!side.uProfile && side.returnUProfile)
+  assert.equal(side.slideArrows.length, 1)
+  assert.equal(side.handle?.type === "knob" ? side.handle.at.length : 0, 1)
+  const glass = cornerGlasses(sideDoor)
+  assert.equal(glass.frontDoor, null)
+  assert.equal(glass.sideDoor, 490)
+  assert.equal(dimensionConflicts(renderSheet(sideDoor)).length, 0)
+  assert.equal(dimensionConflicts(frontSvg).length, 0)
 })
 
 test("ручка раздвижной у ведущего края, не по центру", () => {

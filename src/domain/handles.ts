@@ -1,5 +1,5 @@
 import { cornerHandle, handleLimits, slideHandle } from "@/config"
-import { cornerSideGlass, slidingGlassWidth } from "@/domain/resolve"
+import { cornerGlasses, slidingGlassWidth } from "@/domain/resolve"
 import type { HandleSpec, Sketch } from "@/domain/types"
 
 export type GlassChoice = { id: string; label: string; kind: "door" | "fixed" }
@@ -33,14 +33,13 @@ export function glassChoices(sketch: Sketch): GlassChoice[] {
     ]
   }
   if (sketch.layout === "corner_slide") {
-    const front = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
-    const side = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
-    return [
-      { id: "front-door", label: `Дверь, фронт ${front.door}`, kind: "door" },
-      { id: "return-door", label: `Дверь, бок ${side.door}`, kind: "door" },
-      { id: "front-fixed", label: `Глухая, фронт ${front.fixed}`, kind: "fixed" },
-      { id: "return-fixed", label: `Глухая, бок ${side.fixed}`, kind: "fixed" },
-    ]
+    const glass = cornerGlasses(sketch)
+    const choices: GlassChoice[] = []
+    if (glass.frontDoor != null) choices.push({ id: "front-door", label: `Дверь, фронт ${glass.frontDoor}`, kind: "door" })
+    if (glass.sideDoor != null) choices.push({ id: "return-door", label: `Дверь, бок ${glass.sideDoor}`, kind: "door" })
+    choices.push({ id: "front-fixed", label: `Глухая, фронт ${glass.frontFixed}`, kind: "fixed" })
+    choices.push({ id: "return-fixed", label: `Глухая, бок ${glass.sideFixed}`, kind: "fixed" })
+    return choices
   }
   const front = sketch.front.panels.map((panel, index) => ({
     id: `front-${index}`,
