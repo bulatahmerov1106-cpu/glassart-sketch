@@ -771,7 +771,7 @@ function resolveCorner(sketch: Sketch): Model {
       b: z0(glass.frontDoor, doorForward, 0),
       width: glass.frontDoor,
       label: `ширина двери ${trimNum(glass.frontDoor)}`,
-      labelAt: z0(glass.frontDoor * 0.86, doorForward, h * 0.62),
+      labelAt: z0(Math.min(glass.frontDoor * 0.42, Math.max(70, frontW - glass.frontFixed - 90)), doorForward, h * 0.66),
     })
   }
   if (glass.sideDoor == null) {
@@ -860,10 +860,15 @@ function resolveCorner(sketch: Sketch): Model {
   ])
 
   const dims: Model["dims"] = [
-    { a: z0(0, 0, 0), b: z0(frontW, 0, 0), text: String(frontW), offset: -18 },
+    { a: z0(0, 0, 0), b: z0(frontW, 0, 0), text: String(frontW), offset: -34 },
     { a: z0(frontW, 0, 0), b: z0(frontW, 0, h), text: String(h), offset: -14 },
     { a: z0(0, 0, 0), b: z0(0, sideW, 0), text: String(sideW), offset: 16, along: 0.72 },
   ]
+  if (glass.frontDoor != null) {
+    dims.push({ a: z0(0, 0, 0), b: z0(glass.frontDoor, 0, 0), text: trimNum(glass.frontDoor), offset: -18 })
+    const fixedStart = frontW - glass.frontFixed
+    dims.push({ a: z0(fixedStart, 0, 0), b: z0(frontW, 0, 0), text: trimNum(glass.frontFixed), offset: -18 })
+  }
   const towelLabels: Model["extraLabels"] = []
   let listed: { handle: Model["handle"]; grips: Seg[] } | null = null
   if (sketch.handles) listed = applyHandleList(sketch, panes, dims, towelLabels)

@@ -417,6 +417,9 @@ test("угловая раздвижная 900×900 с одной дверью", 
   assert.equal(glass.sideDoor, 490)
   assert.equal(dimensionConflicts(renderSheet(sideDoor)).length, 0)
   assert.equal(dimensionConflicts(frontSvg).length, 0)
+  assert.deepEqual(textCrossesLines(frontSvg), [])
+  assert.ok(texts(frontSvg).includes("490"))
+  assert.ok(texts(frontSvg).includes("450"))
   const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
   assert.match(ui, /Глухая фронт, мм/)
   assert.match(ui, /Дверь фронт, мм/)
@@ -778,6 +781,8 @@ test("врезка вида сверху не пересекает размер�
     { ...structuredClone(exampleL970), bar: { mode: "wall_90" as const } },
     { ...structuredClone(exampleUCenter), bar: { mode: "wall_90" as const } },
     { ...structuredClone(exampleULeft), bar: { mode: "stabilizer" as const } },
+    { ...structuredClone(exampleL970), bar: { mode: "wall_45" as const } },
+    { ...structuredClone(exampleTrapFull), bar: { mode: "stabilizer" as const } },
   ]
   for (const sketch of sheets) {
     const svg = renderSheet(sketch)
@@ -802,6 +807,14 @@ test("врезка вида сверху не пересекает размер�
     assert.deepEqual(ink, [], `${sketch.layout} ${sketch.bar?.mode} штрих: ${ink.join("; ")}`)
     const crowded = planTextHits(svg)
     assert.deepEqual(crowded, [], `${sketch.layout} ${sketch.bar?.mode} текст: ${crowded.join("; ")}`)
+    const crossed = textCrossesLines(svg)
+    assert.deepEqual(crossed, [], `${sketch.layout} ${sketch.bar?.mode} линия: ${crossed.join("; ")}`)
+    if (sketch.bar?.mode === "wall_45" && sketch.layout === "L") {
+      const bar = model.bars.find((item) => item.profile === "tube")!
+      const run = Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y)
+      assert.ok(Math.abs(run - 185 * Math.SQRT2) < 1)
+      assert.match(svg, />262</)
+    }
     if (sketch.bar?.mode === "wall_45" && sketch.layout === "niche") {
       const bar = model.bars.find((item) => item.profile === "tube")!
       const span = sketch.front.panels.reduce((sum, panel) => sum + panel.width, 0)
@@ -1164,6 +1177,44 @@ function planInkOutside(svg: string): string[] {
   return hits.slice(0, 4)
 }
 
+function textCrossesLines(svg: string): string[] {
+  const labels = labeledBoxes(svg).filter((item) => item.plan || !item.header)
+  const hits: string[] = []
+  const lines: { x1: number; y1: number; x2: number; y2: number; name: string }[] = []
+  for (const match of svg.matchAll(/<line\b([^>]*)\/>/g)) {
+    const attrs = match[1]
+    if (!attrs.includes("data-part=") || attrs.includes('data-part="header-rule"')) continue
+    const plan = /data-plan="([^"]+)"/.exec(attrs)?.[1]
+    const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? "линия"
+    lines.push({
+      x1: numAttr(attrs, "x1"),
+      y1: numAttr(attrs, "y1"),
+      x2: numAttr(attrs, "x2"),
+      y2: numAttr(attrs, "y2"),
+      name: plan === "glass" || part === "glass" ? "контур стекла" : part === "dim-line" || part === "dim-ext" || plan === "length" || plan === "ext" ? "размерная линия" : part,
+    })
+  }
+  for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
+    if (!match[1].includes('data-part="glass"')) continue
+    const raw = /points="([^"]+)"/.exec(match[1])?.[1] ?? ""
+    const points = raw.trim().split(/\s+/).map((pair) => {
+      const [x, y] = pair.split(",").map(Number)
+      return { x, y }
+    })
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i]
+      const b = points[(i + 1) % points.length]
+      lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, name: "контур стекла" })
+    }
+  }
+  for (const label of labels) {
+    for (const line of lines) {
+      if (segmentMeetsBox(line.x1, line.y1, line.x2, line.y2, label)) hits.push(`${label.text} × ${line.name}`)
+    }
+  }
+  return [...new Set(hits)].slice(0, 8)
+}
+
 function planTextHits(svg: string): string[] {
   const labels = labeledBoxes(svg).filter((item) => item.plan)
   const hits: string[] = []
@@ -1286,8 +1337,11 @@ function labeledBoxes(svg: string): { text: string; x: number; y: number; w: num
     const attrs = match[1]
     const x = numAttr(attrs, "x")
     const y = numAttr(attrs, "y")
-    const w = numAttr(attrs, "data-box-w")
-    const h = numAttr(attrs, "data-box-h")
+    const rawW = numAttr(attrs, "data-box-w")
+    const rawH = numAttr(attrs, "data-box-h")
+    const upright = Math.abs(Number(/data-rotate="([^"]+)"/.exec(attrs)?.[1] ?? 0)) % 180 === 90
+    const w = upright ? rawH : rawW
+    const h = upright ? rawW : rawH
     boxes.push({
       text: match[2].trim(),
       x: x - w / 2,

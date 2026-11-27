@@ -264,8 +264,9 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
       paperSpan < pane.label.length * 1.8 ||
       (Boolean(model.track) && pane.kind === "fixed" && pane.role === "front") ||
       (Boolean(model.returnTrack) && pane.kind === "sliding")
-    const turn = vertical ? `transform="rotate(-90 ${n(p.x)} ${n(p.y)})" data-rotate="-90"` : ""
-    parts.push(text(p.x, p.y, pane.label, 9, style.accent2, `data-part="panel-label" data-pane="${id}" ${turn}`))
+    const spot = nudgePaneLabel(p, pane.label, 9, parts, vertical, pane.id)
+    const turn = vertical ? `transform="rotate(-90 ${n(spot.x)} ${n(spot.y)})" data-rotate="-90"` : ""
+    parts.push(text(spot.x, spot.y, pane.label, 9, style.accent2, `data-part="panel-label" data-pane="${id}" ${turn}`))
   }
   for (const extra of model.extraLabels) {
     const projectLabel = extra.wing === "right" ? svgR : svgP
@@ -485,10 +486,7 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
   }
   const room = enc.polygon.map(map)
   bits.push(`<polygon data-part="plan" data-plan="room" points="${room.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="none" stroke="none"/>`)
-  const inside = map({ x: minX + spanX * 0.5, y: minY + spanY * 0.45 })
-  bits.push(text(frame.x + frame.w / 2, frame.y + frame.h - 4.2, "стекло", label, style.frameColor, `data-role="header" data-part="plan"`))
-  bits.push(text(frame.x + 13, frame.y + 11, "стена", label, style.muted, `data-role="header" data-part="plan"`))
-  bits.push(text(frame.x + 16, frame.y + frame.h * 0.62, "внутри", label, style.muted, `data-role="header" data-part="plan"`))
+  const inside = map(mid)
   for (const bar of bars) {
     const rawA = map({ x: bar.a.x, y: bar.a.y })
     const rawB = map({ x: bar.b.x, y: bar.b.y })
@@ -497,30 +495,147 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
     bits.push(`<line data-part="plan" data-plan="bar" data-stroke="${n(width)}" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#8E99A4" stroke-width="${n(width)}" stroke-linecap="butt"/>`)
     bits.push(`<line data-part="plan" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#F4F7F9" stroke-width="${n(width * 0.28)}" stroke-linecap="butt"/>`)
   }
-  const sample = bars.find((bar) => bar.profile === "tube")
-  if (sample && (mode === "wall_90" || mode === "wall_45")) {
-    const length = Math.round(Math.hypot(sample.b.x - sample.a.x, sample.b.y - sample.a.y))
-    const rawA = map({ x: sample.a.x, y: sample.a.y })
-    const rawB = map({ x: sample.b.x, y: sample.b.y })
+  for (const tube of bars.filter((bar) => bar.profile === "tube" && (mode === "wall_90" || mode === "wall_45"))) {
+    const length = Math.round(Math.hypot(tube.b.x - tube.a.x, tube.b.y - tube.a.y))
+    const rawA = map({ x: tube.a.x, y: tube.a.y })
+    const rawB = map({ x: tube.b.x, y: tube.b.y })
     const drawn = shrinkInside(rawA, rawB, 1.2, room)
     const toward = inwardPaper(drawn.a, drawn.b, inside)
-    const gap = 9
+    const gap = 4.6
     const da = { x: drawn.a.x + toward.x * gap, y: drawn.a.y + toward.y * gap }
     const db = { x: drawn.b.x + toward.x * gap, y: drawn.b.y + toward.y * gap }
-    bits.push(`<line data-part="plan" data-plan="length" x1="${n(da.x)}" y1="${n(da.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.32"/>`)
-    bits.push(text((da.x + db.x) / 2, (da.y + db.y) / 2, String(length), label, style.dim, `data-role="header" data-part="plan"`))
-    const origin = mode === "wall_90" ? drawn.a : drawn.b
+    const dir = unit({ x: db.x - da.x, y: db.y - da.y })
+    const span = Math.hypot(db.x - da.x, db.y - da.y)
+    const inset = Math.min(2.2, span * 0.16)
+    const tipA = { x: da.x + dir.x * inset, y: da.y + dir.y * inset }
+    const tipB = { x: db.x - dir.x * inset, y: db.y - dir.y * inset }
+    const midLine = { x: (tipA.x + tipB.x) / 2, y: (tipA.y + tipB.y) / 2 }
+    bits.push(`<line data-part="plan" data-plan="length" x1="${n(tipA.x)}" y1="${n(tipA.y)}" x2="${n(tipB.x)}" y2="${n(tipB.y)}" stroke="${style.dim}" stroke-width="0.28"/>`)
+    bits.push(`<line data-part="plan" data-plan="ext" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(da.x)}" y2="${n(da.y)}" stroke="${style.dim}" stroke-width="0.18"/>`)
+    bits.push(`<line data-part="plan" data-plan="ext" x1="${n(drawn.b.x)}" y1="${n(drawn.b.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.18"/>`)
+    bits.push(arrowHead(tipA, { x: -dir.x, y: -dir.y }, style.dim, 0.62, String(length)))
+    bits.push(arrowHead(tipB, dir, style.dim, 0.62, String(length)))
+    const lifts = [5.2, 7.4, 3.4, 9.2]
+    const slides = [8, -8, 4, -4, 0]
+    let numberAt = { x: midLine.x + toward.x * lifts[0], y: midLine.y + toward.y * lifts[0] }
+    for (const lift of lifts) {
+      let found = false
+      for (const slide of slides) {
+        const spot = { x: midLine.x + toward.x * lift + dir.x * slide, y: midLine.y + toward.y * lift + dir.y * slide }
+        if (planSpotFree(spot, String(length), label, bits, frame)) {
+          numberAt = spot
+          found = true
+          break
+        }
+      }
+      if (found) break
+    }
+    const plate = textSize(String(length), label)
+    bits.push(`<rect data-part="plan" data-plan="plate" x="${n(numberAt.x - plate.w / 2 - 0.5)}" y="${n(numberAt.y - plate.h / 2 - 0.3)}" width="${n(plate.w + 1)}" height="${n(plate.h + 0.6)}" fill="#FBF9F4"/>`)
+    bits.push(text(numberAt.x, numberAt.y, String(length), label, style.dim, `data-role="header" data-part="plan"`))
+    const glassEnd = Math.hypot(tube.a.y, tube.a.x) < Math.hypot(tube.b.y, tube.b.x) ? drawn.a : drawn.b
+    const origin = mode === "wall_90" ? glassEnd : drawn.b
     const from = mapDir(mode === "wall_90"
-      ? unit({ x: -(sample.b.y - sample.a.y), y: sample.b.x - sample.a.x })
-      : wallDirection(sample, walls))
+      ? unit({ x: -(tube.b.y - tube.a.y), y: tube.b.x - tube.a.x })
+      : wallDirection(tube, walls))
     const to = mapDir(mode === "wall_90"
-      ? unit({ x: sample.b.x - sample.a.x, y: sample.b.y - sample.a.y })
-      : unit({ x: sample.a.x - sample.b.x, y: sample.a.y - sample.b.y }))
-    const radius = 5.5
-    bits.push(`<path data-part="plan" d="${arcPath(origin, from, to, radius)}" fill="none" stroke="${style.frameColor}" stroke-width="0.32"/>`)
-    bits.push(text(origin.x + toward.x * 14, origin.y + toward.y * 14, mode === "wall_90" ? "90°" : "45°", label, style.frameColor, `data-role="header" data-part="plan"`))
+      ? unit({ x: tube.b.x - tube.a.x, y: tube.b.y - tube.a.y })
+      : unit({ x: tube.a.x - tube.b.x, y: tube.a.y - tube.b.y }))
+    bits.push(`<path data-part="plan" d="${arcPath(origin, from, to, 5)}" fill="none" stroke="${style.frameColor}" stroke-width="0.32"/>`)
+    const angleLabel = mode === "wall_90" ? "90°" : "45°"
+    const into = unit({ x: inside.x - origin.x, y: inside.y - origin.y })
+    const aside = { x: -into.y, y: into.x }
+    let angleAt: P2 | null = null
+    for (const dist of [13, 16, 10, 19]) {
+      for (const side of [0, 4, -4, 7, -7]) {
+        const spot = { x: origin.x + into.x * dist + aside.x * side, y: origin.y + into.y * dist + aside.y * side }
+        if (!pointInRing(spot, room, -1) || !planSpotFree(spot, angleLabel, label, bits, frame)) continue
+        angleAt = spot
+        break
+      }
+      if (angleAt) break
+    }
+    if (angleAt) bits.push(text(angleAt.x, angleAt.y, angleLabel, label, style.frameColor, `data-role="header" data-part="plan"`))
   }
+  const back = walls.reduce((best, wall) => {
+    const y = (wall.a.y + wall.b.y) / 2
+    return y > best.y ? { wall, y } : best
+  }, { wall: walls[0], y: -Infinity })
+  if (back.wall) {
+    const a = map(back.wall.a)
+    const b = map(back.wall.b)
+    const out = outwardPaper(a, b, inside)
+    const spots = [0.5, 0.24, 0.76, 0.1, 0.9].map((t) => {
+      const at = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+      return { at, spot: { x: at.x + out.x * 8.4, y: at.y + out.y * 8.4 } }
+    })
+    const wallMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+    for (const end of [a, b]) {
+      const away = unit({ x: end.x - wallMid.x, y: end.y - wallMid.y })
+      for (const reach of [12, 16]) {
+        spots.push({
+          at: end,
+          spot: { x: end.x + away.x * reach + out.x * 1.6, y: end.y + away.y * reach + out.y * 1.6 },
+        })
+      }
+    }
+    const chosen = spots.find((item) => planSpotFree(item.spot, "стена", label, bits, frame)) ?? spots[spots.length - 1]
+    bits.push(`<line data-part="plan" data-plan="leader" x1="${n(chosen.at.x)}" y1="${n(chosen.at.y)}" x2="${n(chosen.at.x + (chosen.spot.x - chosen.at.x) * 0.42)}" y2="${n(chosen.at.y + (chosen.spot.y - chosen.at.y) * 0.42)}" stroke="${style.muted}" stroke-width="0.2"/>`)
+    bits.push(text(chosen.spot.x, chosen.spot.y, "стена", label, style.muted, `data-role="header" data-part="plan"`))
+  }
+  const glassLabel = { x: frame.x + frame.w / 2, y: frame.y + frame.h - 4.2 }
+  bits.push(text(glassLabel.x, glassLabel.y, "стекло", label, style.frameColor, `data-role="header" data-part="plan"`))
+  const innerShifts = [0, -6, 6, -10, 10, -4, 4]
+  let inner = inside
+  let placedInner = false
+  for (const dx of innerShifts) {
+    for (const dy of [0, -4, 4, -8, 8]) {
+      const spot = { x: inside.x + dx, y: inside.y + dy }
+      if (!pointInRing(spot, room, -1.2)) continue
+      if (planSpotFree(spot, "внутри", label, bits, frame)) {
+        inner = spot
+        placedInner = true
+        break
+      }
+    }
+    if (placedInner) break
+  }
+  bits.push(text(inner.x, inner.y, "внутри", label, style.muted, `data-role="header" data-part="plan"`))
   return `<g data-part="plan">${bits.join("")}</g>`
+}
+
+function planSpotFree(spot: P2, value: string, sizePt: number, markup: string[], frame: { x: number; y: number; w: number; h: number }): boolean {
+  const plate = textSize(value, sizePt)
+  const box = { x: spot.x - plate.w / 2, y: spot.y - plate.h / 2, w: plate.w, h: plate.h }
+  if (box.x < frame.x + 1.2 || box.y < frame.y + 1.4 || box.x + box.w > frame.x + frame.w - 1.2 || box.y + box.h > frame.y + frame.h - 1.2) return false
+  const svg = markup.join("\n")
+  if (graphicHits(svg, box).length) return false
+  for (const match of svg.matchAll(/<line\b([^>]*)\/>/g)) {
+    const stroke = Number(/data-stroke="([^"]+)"/.exec(match[1])?.[1] ?? "0.4")
+    const pad = Math.max(0.45, stroke / 2 + 0.35)
+    const grown = { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 }
+    if (segmentHitsBox(attrNum(match[1], "x1"), attrNum(match[1], "y1"), attrNum(match[1], "x2"), attrNum(match[1], "y2"), grown)) return false
+  }
+  for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
+    const points = pointList(/points="([^"]+)"/.exec(match[1])?.[1] ?? "")
+    const filled = /fill="(?!none)/.test(match[1])
+    const arrow = match[1].includes('data-part="arrow"')
+    const pad = arrow ? 1.8 : 0
+    const grown = { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 }
+    if (filled && points.length > 2 && pointInPoly(spot.x, spot.y, points)) return false
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i]
+      const b = points[(i + 1) % points.length]
+      if (segmentHitsBox(a.x, a.y, b.x, b.y, grown)) return false
+    }
+  }
+  for (const match of svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
+    const w = attrNum(match[1], "data-box-w")
+    const h = attrNum(match[1], "data-box-h")
+    const other = { x: attrNum(match[1], "x") - w / 2, y: attrNum(match[1], "y") - h / 2, w, h }
+    if (boxesOverlap(box, other, 0.6)) return false
+  }
+  return true
 }
 
 function planWalls(sketch: Sketch): { a: { x: number; y: number }; b: { x: number; y: number } }[] {
@@ -640,6 +755,11 @@ function pointInRing(point: P2, poly: P2[], eps: number): boolean {
     if (cross) inside = !inside
   }
   return inside
+}
+
+function outwardPaper(a: P2, b: P2, inside: P2): { x: number; y: number } {
+  const into = inwardPaper(a, b, inside)
+  return { x: -into.x, y: -into.y }
 }
 
 function inwardPaper(a: P2, b: P2, inside: P2): { x: number; y: number } {
@@ -873,7 +993,20 @@ function dimension(aSvg: P2, bSvg: P2, label: string, offset: number, along = 0.
   const span = Math.hypot(b2.x - a2.x, b2.y - a2.y) || 1
   const dirx = (b2.x - a2.x) / span
   const diry = (b2.y - a2.y) / span
-  const t = Math.min(0.86, Math.max(0.14, along))
+  let t = Math.min(0.86, Math.max(0.14, along))
+  const onInk = (tt: number) => {
+    const px = a2.x + (b2.x - a2.x) * tt
+    const py = a2.y + (b2.y - a2.y) * tt
+    return graphicHits(occupied.join("\n"), { x: px - textW / 2, y: py - textH / 2, w: textW, h: textH }).length > 0
+  }
+  if (onInk(t)) {
+    for (const alt of [0.22, 0.78, 0.16, 0.84, 0.3, 0.7]) {
+      if (!onInk(alt)) {
+        t = alt
+        break
+      }
+    }
+  }
   const mid = { x: a2.x + (b2.x - a2.x) * t, y: a2.y + (b2.y - a2.y) * t }
   if (!shelf && span < 2.15 * 2 + 2.2) {
     return crampedDim(aSvg, bSvg, label, occupied)
@@ -1418,6 +1551,25 @@ function textSize(value: string, sizePt: number): { w: number; h: number } {
 
 function boxesOverlap(a: Box, b: Box, gap = 0.4): boolean {
   return a.x + a.w + gap > b.x && b.x + b.w + gap > a.x && a.y + a.h + gap > b.y && b.y + b.h + gap > a.y
+}
+
+function nudgePaneLabel(anchor: P2, value: string, sizePt: number, markup: string[], vertical: boolean, paneId: string): P2 {
+  const plate = textSize(value, sizePt)
+  const w = vertical ? plate.h : plate.w
+  const h = vertical ? plate.w : plate.h
+  const glass = polygonById(markup, paneId)
+  const clear = (spot: P2) => {
+    if (glass && !pointInPoly(spot.x, spot.y, glass)) return false
+    return !markupHits(markup, { x: spot.x - w / 2, y: spot.y - h / 2, w, h })
+  }
+  if (clear(anchor)) return anchor
+  for (const d of [8, 14, 20, 28]) {
+    const tries = vertical
+      ? [{ x: anchor.x - d, y: anchor.y }, { x: anchor.x + d, y: anchor.y }, { x: anchor.x, y: anchor.y + d }, { x: anchor.x, y: anchor.y - d }]
+      : [{ x: anchor.x, y: anchor.y - d }, { x: anchor.x, y: anchor.y + d }, { x: anchor.x - d, y: anchor.y }, { x: anchor.x + d, y: anchor.y }]
+    for (const spot of tries) if (clear(spot)) return spot
+  }
+  return anchor
 }
 
 function nudgeLabel(anchor: P2, value: string, sizePt: number, markup: string[], prefer?: P2): P2 {
