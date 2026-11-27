@@ -27,26 +27,33 @@ export function nicheAngle(sketch: Sketch, hinge: Side): 90 | 180 {
   return neighbor?.kind === "fixed" ? 180 : 90
 }
 
+const defaultDoorMm = 600
+const defaultFixedMm = 400
+
+function keptDoor(sketch: Sketch): number {
+  return sketch.front.panels.find((panel) => panel.kind === "door")?.width || defaultDoorMm
+}
+
+function keptFixed(sketch: Sketch, index = 0): number {
+  return sketch.front.panels.filter((panel) => panel.kind === "fixed")[index]?.width || defaultFixedMm
+}
+
 export function applyNicheScheme(sketch: Sketch, scheme: NicheScheme): Sketch {
-  const total = Math.max(frontTotal(sketch), doorMinMm + (scheme === "door" ? 0 : scheme === "fixed-door-fixed" ? 2 : 1))
   const prev = swingOf(sketch)
   const direction = prev?.direction ?? "out"
-  const doorWidth = sketch.front.panels.find((panel) => panel.kind === "door")?.width
+  const door = keptDoor(sketch)
+  const fixed = keptFixed(sketch)
+  const fixedRight = keptFixed(sketch, 1)
   let panels: Panel[]
   if (scheme === "door") {
-    panels = [doorPanel(total, "left", 90, direction)]
+    panels = [doorPanel(door, "left", 90, direction)]
   } else if (scheme === "fixed-door-fixed") {
-    const door = Math.min(Math.max(doorWidth ?? Math.round(total * 0.5), doorMinMm), total - 2)
-    const rest = total - door
-    const left = Math.max(1, Math.floor(rest / 2))
     panels = [
-      { kind: "fixed", width: left },
+      { kind: "fixed", width: fixed },
       doorPanel(door, "left", 180, direction),
-      { kind: "fixed", width: rest - left },
+      { kind: "fixed", width: fixedRight },
     ]
   } else {
-    const fixed = Math.min(Math.max(sketch.front.panels.find((panel) => panel.kind === "fixed")?.width ?? Math.round(total * 0.4), 1), total - doorMinMm)
-    const door = total - fixed
     const hinge: Side = scheme === "door-fixed" ? "left" : "right"
     const doorPane = doorPanel(door, hinge, 90, direction)
     const fixedPane: Panel = { kind: "fixed", width: fixed }
@@ -85,24 +92,20 @@ export function uAngle(sketch: Sketch, hinge: Side): 90 | 180 {
 }
 
 export function applyUScheme(sketch: Sketch, scheme: UScheme): Sketch {
-  const total = Math.max(frontTotal(sketch), doorMinMm + (scheme === "full" ? 0 : scheme === "center" ? 2 : 1))
   const prev = swingOf(sketch)
   const direction = prev?.direction ?? "out"
-  const doorWidth = sketch.front.panels.find((panel) => panel.kind === "door")?.width
+  const door = keptDoor(sketch)
+  const fixed = keptFixed(sketch)
+  const fixedRight = keptFixed(sketch, 1)
   let panels: Panel[]
-  if (scheme === "full") panels = [doorPanel(total, "left", 90, direction)]
+  if (scheme === "full") panels = [doorPanel(door, "left", 90, direction)]
   else if (scheme === "center") {
-    const door = Math.min(Math.max(doorWidth ?? Math.round(total * 0.5), doorMinMm), total - 2)
-    const rest = total - door
-    const left = Math.max(1, Math.floor(rest / 2))
     panels = [
-      { kind: "fixed", width: left },
+      { kind: "fixed", width: fixed },
       doorPanel(door, "left", 180, direction),
-      { kind: "fixed", width: rest - left },
+      { kind: "fixed", width: fixedRight },
     ]
   } else {
-    const fixed = Math.min(Math.max(sketch.front.panels.find((panel) => panel.kind === "fixed")?.width ?? Math.round(total * 0.4), 1), total - doorMinMm)
-    const door = total - fixed
     const hinge: Side = scheme === "left" ? "left" : "right"
     const doorPane = doorPanel(door, hinge, 90, direction)
     const fixedPane: Panel = { kind: "fixed", width: fixed }
@@ -133,14 +136,13 @@ export function trapAngle(sketch: Sketch, hinge: Side): 135 | 180 {
 }
 
 export function applyTrapScheme(sketch: Sketch, scheme: TrapScheme): Sketch {
-  const total = Math.max(frontTotal(sketch), doorMinMm + (scheme === "full" ? 0 : 1))
   const prev = swingOf(sketch)
   const direction = prev?.direction ?? "out"
+  const door = keptDoor(sketch)
+  const fixed = keptFixed(sketch)
   let panels: Panel[]
-  if (scheme === "full") panels = [doorPanel(total, "left", 135, direction)]
+  if (scheme === "full") panels = [doorPanel(door, "left", 135, direction)]
   else {
-    const fixed = Math.min(Math.max(sketch.front.panels.find((panel) => panel.kind === "fixed")?.width ?? Math.round(total * 0.3), 1), total - doorMinMm)
-    const door = total - fixed
     const hinge: Side = scheme === "door-fixed" ? "left" : "right"
     const doorPane = doorPanel(door, hinge, 135, direction)
     const fixedPane: Panel = { kind: "fixed", width: fixed }
@@ -157,6 +159,27 @@ export function applyTrapScheme(sketch: Sketch, scheme: TrapScheme): Sketch {
     return: undefined,
     right: undefined,
   }
+}
+
+/** Подсказки, лист при них всё равно строится. */
+export function sizeWarnings(sketch: Sketch): string[] {
+  const notes: string[] = []
+  const swing = sketch.layout !== "slide_line" && sketch.layout !== "corner_slide" && sketch.layout !== "walkin"
+  const glasses: { kind: "door" | "fixed"; width: number; name: string }[] = []
+  for (const panel of sketch.front.panels) glasses.push({ kind: panel.kind === "door" ? "door" : "fixed", width: panel.width, name: panel.kind === "door" ? "Дверь" : "Глухое" })
+  for (const panel of sketch.return?.panels ?? []) glasses.push({ kind: "fixed", width: panel.width, name: "Глухое" })
+  for (const panel of sketch.right?.panels ?? []) glasses.push({ kind: "fixed", width: panel.width, name: "Глухое" })
+  if (sketch.layout === "trapezoid") {
+    glasses.push({ kind: "fixed", width: sketch.trapezoid?.leftAlong ?? 0, name: "Глухое" })
+    glasses.push({ kind: "fixed", width: sketch.trapezoid?.rightAlong ?? 0, name: "Глухое" })
+  }
+  for (const glass of glasses) {
+    if (!(glass.width > 0)) continue
+    if (swing && glass.kind === "door" && glass.width > 900) notes.push(`${glass.name} ${glass.width} мм шире 900 мм.`)
+    if (swing && glass.kind === "door" && glass.width < 500) notes.push(`${glass.name} ${glass.width} мм уже 500 мм.`)
+    if (glass.kind === "fixed" && glass.width < 200) notes.push(`${glass.name} ${glass.width} мм уже 200 мм.`)
+  }
+  return notes
 }
 
 export function setHingeSide(sketch: Sketch, hinge: Side): Sketch {

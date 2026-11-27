@@ -694,10 +694,23 @@ export function cornerSideGlass(width: number): { fixed: number; door: number } 
 
 function resolveCorner(sketch: Sketch): Model {
   const h = sketch.height
-  const frontW = sketch.front.panels[0]?.width ?? 0
-  const sideW = sketch.return?.panels[0]?.width ?? 0
-  const frontGlass = cornerSideGlass(frontW)
-  const sideGlass = cornerSideGlass(sideW)
+  const overlap = cornerSlide.overlap_mm
+  const frontDerived = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
+  const sideDerived = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
+  const frontGlass = {
+    fixed: sketch.corner?.frontFixed ?? frontDerived.fixed,
+    door: sketch.corner?.frontDoor ?? frontDerived.door,
+  }
+  const sideGlass = {
+    fixed: sketch.corner?.sideFixed ?? sideDerived.fixed,
+    door: sketch.corner?.sideDoor ?? sideDerived.door,
+  }
+  const frontW = sketch.corner?.frontFixed == null && sketch.corner?.frontDoor == null
+    ? (sketch.front.panels[0]?.width ?? 0)
+    : frontGlass.fixed + frontGlass.door - overlap
+  const sideW = sketch.corner?.sideFixed == null && sketch.corner?.sideDoor == null
+    ? (sketch.return?.panels[0]?.width ?? 0)
+    : sideGlass.fixed + sideGlass.door - overlap
   const doorForward = slideCfg.trackDepthMm
   const panes: Pane[] = []
   panes.push({

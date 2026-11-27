@@ -55,6 +55,11 @@ export type Sketch = {
   }
   corner?: {
     bottom_u_profile?: boolean
+    /** Явные ширины стёкол угловой раздвижной. Без них считаются из длины стороны. */
+    frontFixed?: number
+    frontDoor?: number
+    sideFixed?: number
+    sideDoor?: number
   }
   slide?: {
     /** В линию всегда одна дверь. Две створки и центр в этой версии нет. */

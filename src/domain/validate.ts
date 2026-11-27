@@ -125,6 +125,16 @@ export function validate(sketch: Sketch): Issue[] {
 export function warnings(sketch: Sketch): string[] {
   const notes: string[] = []
   if (sketch.height > 2600) notes.push("Высота больше 2600 мм: обычно нужно ЧПУ.")
+  const swing = sketch.layout !== "slide_line" && sketch.layout !== "corner_slide" && sketch.layout !== "walkin"
+  for (const panel of sketch.front.panels) {
+    if (!(panel.width > 0)) continue
+    if (swing && panel.kind === "door" && panel.width > 900) notes.push(`Дверь ${panel.width} мм шире 900 мм. Эскиз всё равно строится.`)
+    if (swing && panel.kind === "door" && panel.width < 500) notes.push(`Дверь ${panel.width} мм уже 500 мм. Эскиз всё равно строится.`)
+    if (panel.kind === "fixed" && panel.width < 200) notes.push(`Глухое ${panel.width} мм уже 200 мм. Эскиз всё равно строится.`)
+  }
+  for (const panel of [...(sketch.return?.panels ?? []), ...(sketch.right?.panels ?? [])]) {
+    if (panel.width > 0 && panel.width < 200) notes.push(`Глухое ${panel.width} мм уже 200 мм. Эскиз всё равно строится.`)
+  }
   if (sketch.layout === "L") {
     for (const door of sketch.front.panels.filter((p) => p.kind === "door")) {
       if (door.width > 1000 || sketch.height > 2200) notes.push("Необычно большая дверь. Эскиз всё равно строится.")
@@ -142,7 +152,11 @@ export function warnings(sketch: Sketch): string[] {
   if (sketch.layout === "corner_slide") {
     const front = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
     const side = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)
-    notes.push(`Фронт: глухая ${front.fixed} мм, дверь ${front.door} мм. Бок: глухая ${side.fixed} мм, дверь ${side.door} мм.`)
+    const frontFixed = sketch.corner?.frontFixed ?? front.fixed
+    const frontDoor = sketch.corner?.frontDoor ?? front.door
+    const sideFixed = sketch.corner?.sideFixed ?? side.fixed
+    const sideDoor = sketch.corner?.sideDoor ?? side.door
+    notes.push(`Фронт: глухая ${frontFixed} мм, дверь ${frontDoor} мм. Бок: глухая ${sideFixed} мм, дверь ${sideDoor} мм.`)
   }
   return notes
 }

@@ -18,21 +18,7 @@ export function doorScheme(sketch: Sketch): DoorScheme {
   return cornerOnLeft === doorOnLeft ? "corner" : "wall"
 }
 
-function splitFront(total: number, doorWidth?: number, fixedWidth?: number): { door: number; fixed: number } {
-  if (doorWidth != null && fixedWidth != null && doorWidth + fixedWidth === total && doorWidth >= doorMinMm && fixedWidth > 0) {
-    return { door: doorWidth, fixed: fixedWidth }
-  }
-  if (doorWidth != null && doorWidth >= doorMinMm && doorWidth < total) {
-    return { door: doorWidth, fixed: total - doorWidth }
-  }
-  const fixed = Math.max(1, Math.round((total * 370) / 970))
-  const door = total - fixed
-  if (door < doorMinMm) return { door: doorMinMm, fixed: total - doorMinMm }
-  return { door, fixed }
-}
-
 export function applyDoorScheme(sketch: Sketch, scheme: DoorScheme): Sketch {
-  const total = Math.max(frontTotal(sketch), doorMinMm)
   const swing = sketch.front.panels.find((panel) => panel.swing)?.swing
   const side: Side = sketch.return_side ?? "left"
   const hinge: Side = scheme === "wall" ? (side === "left" ? "right" : "left") : (side === "left" ? "left" : "right")
@@ -43,17 +29,16 @@ export function applyDoorScheme(sketch: Sketch, scheme: DoorScheme): Sketch {
       ...sketch,
       front: {
         ...sketch.front,
-        panels: [{ kind: "door", width: total, swing: { hinge_edge: hinge, direction: swing?.direction ?? "out", angle: 90 } }],
+        panels: [{ kind: "door", width: existingDoor?.width || 600, swing: { hinge_edge: hinge, direction: swing?.direction ?? "out", angle: 90 } }],
       },
     }
   }
-  const widths = splitFront(total, existingDoor?.width, existingFixed?.width)
   const door: Panel = {
     kind: "door",
-    width: widths.door,
+    width: existingDoor?.width || 600,
     swing: { hinge_edge: hinge, direction: swing?.direction ?? "out", angle: 90 },
   }
-  const fixed: Panel = { kind: "fixed", width: widths.fixed }
+  const fixed: Panel = { kind: "fixed", width: existingFixed?.width || 400 }
   const doorFirst = (side === "left") === (scheme === "corner")
   return { ...sketch, front: { ...sketch.front, panels: doorFirst ? [door, fixed] : [fixed, door] } }
 }

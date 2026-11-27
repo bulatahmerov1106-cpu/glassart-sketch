@@ -159,7 +159,7 @@ test("AC-11 без штанги её нет; 45° — диагональ, L=D/co
 
 test("AC-12 мастер из 8 шагов и три кнопки", () => {
   assert.deepEqual(STEPS.map((step) => step.title), [
-    "Форма", "Размеры", "Двери и глухие", "Открывание", "Фурнитура", "Ручки", "Стекло", "Предпросмотр",
+    "Форма", "Двери и глухие", "Размеры", "Открывание", "Фурнитура", "Ручки", "Стекло", "Предпросмотр",
   ])
   const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
   assert.match(ui, /Скопировать картинку/)
@@ -807,6 +807,29 @@ test("поле миллиметров не превращает пустое в 
   assert.equal(parseMillimetres("054"), 54)
   assert.equal(parseMillimetres("0"), 0)
   assert.equal(parseMillimetres("800"), 800)
+})
+
+test("схема не делит фронт на дверь и глухую сама", () => {
+  const onlyDoor = structuredClone(exampleNicheSide)
+  onlyDoor.front.panels = [{ kind: "door", width: 1200, swing: { hinge_edge: "left", direction: "out", angle: 90 } }]
+  const split = applyNicheScheme(onlyDoor, "door-fixed")
+  assert.equal(split.front.panels.find((panel) => panel.kind === "door")?.width, 1200)
+  assert.equal(split.front.panels.find((panel) => panel.kind === "fixed")?.width, 400)
+  const fresh = applyNicheScheme({ ...onlyDoor, front: { ...onlyDoor.front, panels: [] } }, "fixed-door-fixed")
+  assert.deepEqual(fresh.front.panels.map((panel) => panel.width), [400, 600, 400])
+  const kept = applyDoorScheme(exampleL970, "wall")
+  assert.equal(kept.front.panels.find((panel) => panel.kind === "door")?.width, 600)
+  assert.equal(kept.front.panels.find((panel) => panel.kind === "fixed")?.width, 370)
+  const wide = structuredClone(exampleNicheSide)
+  wide.front.panels[0].width = 960
+  assert.ok(warnings(wide).some((note) => note.includes("шире 900")))
+  assert.equal(validate(wide).length, 0)
+  const narrow = structuredClone(exampleNicheSide)
+  narrow.front.panels[0].width = 480
+  assert.ok(warnings(narrow).some((note) => note.includes("уже 500")))
+  const thin = structuredClone(exampleNicheSide)
+  thin.front.panels[1].width = 180
+  assert.ok(warnings(thin).some((note) => note.includes("уже 200")))
 })
 
 test("схема Г-образной не даёт дверь нулевой ширины и две глухие", () => {
