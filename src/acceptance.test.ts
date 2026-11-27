@@ -156,7 +156,7 @@ test("AC-11 без штанги её нет; 45° — диагональ, L=D/co
   assert.ok(model.profile)
   const svg = renderSheet(angled)
   assert.match(svg, /data-part="profile"/)
-  assert.match(svg, /data-part="fitting"/)
+  assert.match(svg, /data-part="clamp"/)
 })
 
 test("AC-12 мастер из 8 шагов и три кнопки", () => {
@@ -748,8 +748,9 @@ test("вид сверху показывает штангу трубкой и у
   const sheet45 = renderSheet(angled)
   assert.match(sheet45, /Вид сверху/)
   assert.match(sheet45, /45°/)
-  assert.match(sheet45, /data-part="flange-ring"/)
-  assert.match(sheet45, /data-part="bar-highlight"/)
+  assert.equal(sheet45.includes('data-part="flange-ring"'), false)
+  assert.equal(sheet45.includes('data-part="bar-highlight"'), false)
+  assert.match(sheet45, /data-part="clamp"/)
   const bar = resolve(angled).bars.find((item) => item.profile === "tube")
   assert.ok(bar)
   assert.ok(Math.abs(Math.abs(bar.a.x - bar.b.x) - Math.abs(bar.a.y - bar.b.y)) < 1)

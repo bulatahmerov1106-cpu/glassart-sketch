@@ -12,7 +12,8 @@ const SIN = Math.sin(RAD)
 
 export function renderSheet(sketch: Sketch, lift = 0): string {
   const model = resolve(sketch)
-  const rawPts = collect(model)
+  const hideBarWall = sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45"
+  const rawPts = collect(model, hideBarWall)
   const projected = rawPts.map((item) => raw(item.p, item.sign))
   const minX = Math.min(...projected.map((p) => p.x))
   const maxX = Math.max(...projected.map((p) => p.x))
@@ -159,12 +160,14 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     parts.push(arrowHead(b, { x: b.x - a.x, y: b.y - a.y }, style.accent))
   }
 
-  for (const face of model.wallFaces ?? []) {
-    const pts = face.points.map((point, index) => {
-      const far = index === 1 || index === 2
-      return at(point, far ? (face.farWing ?? face.wing) : face.wing)
-    })
-    parts.push(depthFaceMark(pts))
+  if (!hideBarWall) {
+    for (const face of model.wallFaces ?? []) {
+      const pts = face.points.map((point, index) => {
+        const far = index === 1 || index === 2
+        return at(point, far ? (face.farWing ?? face.wing) : face.wing)
+      })
+      parts.push(depthFaceMark(pts))
+    }
   }
   for (const edge of model.bars.filter((bar) => bar.profile === "wall-edge")) {
     const a = at(edge.a, edge.wing)
@@ -191,33 +194,25 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     const a = at(bar.a, bar.wing)
     const b = at(bar.b, bar.endWing ?? bar.wing)
     const tube = bar.profile === "tube"
-    const width = tube ? Math.max(style.barStroke, 1.9) : style.barStroke
-    const cap = tube ? "round" : "butt"
-    const pa = a
+    let pa = a
     const pb = b
-    parts.push(
-      `<line data-part="finish-edge" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="${metal.stroke}" stroke-width="${width + 0.55}" stroke-linecap="${cap}"/>`,
-    )
-    parts.push(
-      `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="${metal.fill}" stroke-width="${width}" stroke-linecap="${cap}"/>`,
-    )
     if (tube) {
-      parts.push(`<line data-part="bar-highlight" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="#F7F4EE" stroke-width="${n(width * 0.34)}" stroke-linecap="round"/>`)
+      const square = connectorSquare(bar.a, bar.wing, at, model.height)
+      pa = square.top
+      parts.push(square.markup)
     }
-    if (tube && bar.angle) parts.push(angleGlyph(pa, pb, bar.angle))
+    parts.push(
+      `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(pa.x)}" y1="${n(pa.y)}" x2="${n(pb.x)}" y2="${n(pb.y)}" stroke="#8A8A8A" stroke-width="1.25" stroke-linecap="butt"/>`,
+    )
+    if (tube && bar.angle) parts.push(angleNote(pa, pb, bar.angle, parts))
   }
   for (const fit of model.fittings) {
     if (fit.profile === "stabilizer") continue
     const p = at(fit.at, fit.wing)
+    if (fit.profile === "flange") continue
     if (fit.profile === "clamp") {
-      parts.push(edgeClamp(fit.at, fit.wing, at, model.height))
-      continue
-    }
-    if (fit.profile === "flange") {
-      const outer = Math.max(1.85, fit.size * 0.72)
-      const inner = outer * 0.42
-      parts.push(`<circle data-part="fitting" data-plate="1" cx="${n(p.x)}" cy="${n(p.y)}" r="${n(outer)}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`)
-      parts.push(`<circle data-part="flange-ring" cx="${n(p.x)}" cy="${n(p.y)}" r="${n(inner)}" fill="none" stroke="${metal.stroke}" stroke-width="0.18"/>`)
+      const onTube = model.bars.some((bar) => bar.profile === "tube" && Math.abs(bar.a.x - fit.at.x) < 1 && Math.abs(bar.a.y - fit.at.y) < 1)
+      if (!onTube) parts.push(connectorSquare(fit.at, fit.wing, at, model.height).markup)
       continue
     }
     const w = fit.plate ? fit.size * 2.2 : fit.size
@@ -256,7 +251,7 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     parts.push(dimension(project(dim.a), project(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts, dim.clearRadius, dim.knobAt ? project(dim.knobAt) : undefined, dim.shelf, dim.beside))
   }
   for (const fit of model.fittings) {
-    if (!fit.label) continue
+    if (!fit.label || fit.profile === "flange") continue
     const anchor = at(fit.at, fit.wing)
     const placed = nudgeLabel(anchor, fit.label, 6.8, parts, { x: anchor.x, y: anchor.y + 12 })
     parts.push(text(placed.x, placed.y, fit.label, 6.8, style.barDark))
@@ -313,13 +308,26 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
       for (const match of parts.join("\n").matchAll(/<line\b([^>]*data-part="leader"[^>]*)\/>/g)) {
         if (segmentHitsBox(attrNum(match[1], "x1"), attrNum(match[1], "y1"), attrNum(match[1], "x2"), attrNum(match[1], "y2"), box)) return true
       }
-      if (extra.text.includes("кромку") && leaderHitsDoor(p, point, parts.join("\n"))) return true
+      if (extra.leader) {
+        for (const other of textBoxes(svg)) {
+          if (segmentHitsBox(p.x, p.y, point.x, point.y, other)) return true
+        }
+        const dx = point.x - p.x
+        const dy = point.y - p.y
+        const reach = Math.hypot(dx, dy) || 1
+        const ux = dx / reach
+        const uy = dy / reach
+        const tx = Math.abs(ux) < 1e-4 ? Number.POSITIVE_INFINITY : (block.w / 2) / Math.abs(ux)
+        const ty = Math.abs(uy) < 1e-4 ? Number.POSITIVE_INFINITY : (block.h / 2) / Math.abs(uy)
+        if (reach - (Math.min(tx, ty) + 2.6) < 6) return true
+      }
+      if (extra.text.includes("кромку") && leaderHitsDoor(p, point, svg)) return true
       return false
     }
     if (crowded(spot)) {
       const tries: P2[] = []
-      for (const dx of [0, -22, 22, -40, 40, -12, 12]) {
-        for (const dy of [16, 26, 8, -8, 36]) tries.push({ x: spot.x + dx, y: spot.y + dy })
+      for (const dx of [0, -22, 22, -40, 40, -12, 12, 56, -56]) {
+        for (const dy of [16, 26, 8, -8, 36, -20, 48]) tries.push({ x: spot.x + dx, y: spot.y + dy })
       }
       tries.push({ x: 42, y: 52 }, { x: 168, y: 52 }, { x: 42, y: 78 })
       for (const next of tries) {
@@ -379,7 +387,7 @@ function raw(p: V3, depthSign: -1 | 1): P2 {
   }
 }
 
-function collect(model: Model): { p: V3; sign: -1 | 1 }[] {
+function collect(model: Model, skipFaces = false): { p: V3; sign: -1 | 1 }[] {
   const base = model.depthSign
   const pts: { p: V3; sign: -1 | 1 }[] = []
   const push = (p: V3, sign: -1 | 1 = base) => pts.push({ p, sign })
@@ -398,7 +406,7 @@ function collect(model: Model): { p: V3; sign: -1 | 1 }[] {
     push(bar.a, sign)
     push(bar.b, endSign)
   }
-  for (const face of model.wallFaces ?? []) {
+  if (!skipFaces) for (const face of model.wallFaces ?? []) {
     face.points.forEach((point, index) => {
       const far = index === 1 || index === 2
       const wing = far ? (face.farWing ?? face.wing) : face.wing
@@ -542,10 +550,9 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
   for (const bar of bars) {
     const rawA = map({ x: bar.a.x, y: bar.a.y })
     const rawB = map({ x: bar.b.x, y: bar.b.y })
-    const width = bar.profile === "stabilizer" ? 1.8 : 2.1
+    const width = bar.profile === "stabilizer" ? 1.35 : 1.15
     const drawn = containedStroke(rawA, rawB, width / 2 + 0.2, room)
-    bits.push(`<line data-part="plan" data-plan="bar" data-stroke="${n(width)}" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#8E99A4" stroke-width="${n(width)}" stroke-linecap="butt"/>`)
-    bits.push(`<line data-part="plan" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#F4F7F9" stroke-width="${n(width * 0.28)}" stroke-linecap="butt"/>`)
+    bits.push(`<line data-part="plan" data-plan="bar" data-stroke="${n(width)}" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#8A8A8A" stroke-width="${n(width)}" stroke-linecap="butt"/>`)
   }
   for (const tube of bars.filter((bar) => bar.profile === "tube")) {
     const clip = planClamp(tube, glass, map)
@@ -557,22 +564,10 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
     const rawB = map({ x: tube.b.x, y: tube.b.y })
     const drawn = shrinkInside(rawA, rawB, 1.2, room)
     const toward = inwardPaper(drawn.a, drawn.b, inside)
-    const gap = 4.6
-    const da = { x: drawn.a.x + toward.x * gap, y: drawn.a.y + toward.y * gap }
-    const db = { x: drawn.b.x + toward.x * gap, y: drawn.b.y + toward.y * gap }
-    const dir = unit({ x: db.x - da.x, y: db.y - da.y })
-    const span = Math.hypot(db.x - da.x, db.y - da.y)
-    const inset = Math.min(2.2, span * 0.16)
-    const tipA = { x: da.x + dir.x * inset, y: da.y + dir.y * inset }
-    const tipB = { x: db.x - dir.x * inset, y: db.y - dir.y * inset }
-    const midLine = { x: (tipA.x + tipB.x) / 2, y: (tipA.y + tipB.y) / 2 }
-    bits.push(`<line data-part="plan" data-plan="length" x1="${n(tipA.x)}" y1="${n(tipA.y)}" x2="${n(tipB.x)}" y2="${n(tipB.y)}" stroke="${style.dim}" stroke-width="0.28"/>`)
-    bits.push(`<line data-part="plan" data-plan="ext" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(da.x)}" y2="${n(da.y)}" stroke="${style.dim}" stroke-width="0.18"/>`)
-    bits.push(`<line data-part="plan" data-plan="ext" x1="${n(drawn.b.x)}" y1="${n(drawn.b.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.18"/>`)
-    bits.push(arrowHead(tipA, { x: -dir.x, y: -dir.y }, style.dim, 0.62, String(length)))
-    bits.push(arrowHead(tipB, dir, style.dim, 0.62, String(length)))
-    const lifts = [5.2, 7.4, 3.4, 9.2]
-    const slides = [8, -8, 4, -4, 0]
+    const dir = unit({ x: drawn.b.x - drawn.a.x, y: drawn.b.y - drawn.a.y })
+    const midLine = { x: (drawn.a.x + drawn.b.x) / 2, y: (drawn.a.y + drawn.b.y) / 2 }
+    const lifts = [6, 8, 4]
+    const slides = [0, 6, -6]
     let numberAt = { x: midLine.x + toward.x * lifts[0], y: midLine.y + toward.y * lifts[0] }
     for (const lift of lifts) {
       let found = false
@@ -591,13 +586,6 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
     bits.push(text(numberAt.x, numberAt.y, String(length), label, style.dim, `data-role="header" data-part="plan"`))
     const glassEnd = Math.hypot(tube.a.y, tube.a.x) < Math.hypot(tube.b.y, tube.b.x) ? drawn.a : drawn.b
     const origin = mode === "wall_90" ? glassEnd : drawn.b
-    const from = mapDir(mode === "wall_90"
-      ? unit({ x: -(tube.b.y - tube.a.y), y: tube.b.x - tube.a.x })
-      : wallDirection(tube, walls))
-    const to = mapDir(mode === "wall_90"
-      ? unit({ x: tube.b.x - tube.a.x, y: tube.b.y - tube.a.y })
-      : unit({ x: tube.a.x - tube.b.x, y: tube.a.y - tube.b.y }))
-    bits.push(`<path data-part="plan" d="${arcPath(origin, from, to, 5)}" fill="none" stroke="${style.frameColor}" stroke-width="0.32"/>`)
     const angleLabel = mode === "wall_90" ? "90°" : "45°"
     const into = unit({ x: inside.x - origin.x, y: inside.y - origin.y })
     const aside = { x: -into.y, y: into.x }
@@ -636,7 +624,17 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
       }
     }
     const chosen = spots.find((item) => planSpotFree(item.spot, "стена", label, bits, frame)) ?? spots[spots.length - 1]
-    bits.push(`<line data-part="plan" data-plan="leader" x1="${n(chosen.at.x)}" y1="${n(chosen.at.y)}" x2="${n(chosen.at.x + (chosen.spot.x - chosen.at.x) * 0.42)}" y2="${n(chosen.at.y + (chosen.spot.y - chosen.at.y) * 0.42)}" stroke="${style.muted}" stroke-width="0.2"/>`)
+    const lead = { x: chosen.at.x + (chosen.spot.x - chosen.at.x) * 0.42, y: chosen.at.y + (chosen.spot.y - chosen.at.y) * 0.42 }
+    const blocks = bits.join("\n")
+    let leadHits = false
+    for (const match of blocks.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
+      const x = attrNum(match[1], "x")
+      const y = attrNum(match[1], "y")
+      const w = attrNum(match[1], "data-box-w")
+      const h = attrNum(match[1], "data-box-h")
+      if (segmentHitsBox(chosen.at.x, chosen.at.y, lead.x, lead.y, { x: x - w / 2, y: y - h / 2, w, h })) leadHits = true
+    }
+    if (!leadHits) bits.push(`<line data-part="plan" data-plan="leader" x1="${n(chosen.at.x)}" y1="${n(chosen.at.y)}" x2="${n(lead.x)}" y2="${n(lead.y)}" stroke="${style.muted}" stroke-width="0.2"/>`)
     bits.push(text(chosen.spot.x, chosen.spot.y, "стена", label, style.muted, `data-role="header" data-part="plan"`))
   }
   const glassLabel = { x: frame.x + frame.w / 2, y: frame.y + frame.h - 4.2 }
@@ -711,24 +709,6 @@ function planWalls(sketch: Sketch): { a: { x: number; y: number }; b: { x: numbe
       : [{ a: { x: front, y: depth }, b: { x: front - stub, y: depth } }, { a: { x: 0, y: 0 }, b: { x: 0, y: depth * 0.5 } }]
   }
   return enclosureOf(sketch).walls
-}
-
-function wallDirection(bar: { a: V3; b: V3; angle?: 90 | 45 }, walls: { a: { x: number; y: number }; b: { x: number; y: number } }[]): { x: number; y: number } {
-  const ux = bar.b.x - bar.a.x
-  const uy = bar.b.y - bar.a.y
-  const len = Math.hypot(ux, uy) || 1
-  const dir = { x: ux / len, y: uy / len }
-  if (bar.angle !== 45) return { x: -dir.y, y: dir.x }
-  const c = Math.SQRT1_2
-  const left = { x: dir.x * c - dir.y * c, y: dir.x * c + dir.y * c }
-  const right = { x: dir.x * c + dir.y * c, y: -dir.x * c + dir.y * c }
-  const score = (d: { x: number; y: number }) => Math.max(0, ...walls.map((wall) => {
-    const wx = wall.b.x - wall.a.x
-    const wy = wall.b.y - wall.a.y
-    const wl = Math.hypot(wx, wy) || 1
-    return Math.abs(d.x * wx + d.y * wy) / wl
-  }))
-  return score(left) >= score(right) ? left : right
 }
 
 function offsetBand(a: P2, b: P2, outward: { x: number; y: number }, width: number): P2[] {
@@ -838,18 +818,6 @@ function unit(v: { x: number; y: number }): { x: number; y: number } {
   return { x: v.x / len, y: v.y / len }
 }
 
-function mapDir(v: { x: number; y: number }): { x: number; y: number } {
-  return unit({ x: v.x, y: -v.y })
-}
-
-function arcPath(origin: P2, from: { x: number; y: number }, to: { x: number; y: number }, radius: number): string {
-  const a = { x: origin.x + from.x * radius, y: origin.y + from.y * radius }
-  const b = { x: origin.x + to.x * radius, y: origin.y + to.y * radius }
-  const cross = from.x * to.y - from.y * to.x
-  const sweep = cross > 0 ? 1 : 0
-  return `M ${n(a.x)} ${n(a.y)} A ${n(radius)} ${n(radius)} 0 0 ${sweep} ${n(b.x)} ${n(b.y)}`
-}
-
 function frame(): string {
   const i = style.frameInsetMm
   return `<rect x="${i}" y="${i}" width="${sheet.widthMm - i * 2}" height="${sheet.heightMm - i * 2}" fill="none" stroke="${style.frameColor}" stroke-width="${style.frameStroke}"/>`
@@ -910,13 +878,25 @@ function hiddenDoorEdges(model: Model): { a: V3; b: V3 }[] {
   return edges
 }
 
-function edgeClamp(at: V3, wing: "right" | undefined, project: (v: V3, wing?: "right") => P2, glassTop: number): string {
-  const half = style.connectorAlongMm / 2
-  const along = Math.abs(at.y) < 12 ? { x: half, y: 0 } : { x: 0, y: half }
-  const z1 = glassTop + style.connectorRiseMm
-  const corner = (sx: number, z: number) => project({ x: at.x + along.x * sx, y: at.y + along.y * sx, z }, wing)
-  const pts = [corner(-1, glassTop), corner(1, glassTop), corner(1, z1), corner(-1, z1)]
-  return `<polygon data-part="clamp" points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="#111111" stroke="#111111" stroke-width="0.15"/>`
+function connectorSquare(at: V3, wing: "right" | undefined, project: (v: V3, wing?: "right") => P2, glassTop: number): { markup: string, top: P2 } {
+  const edge = project({ x: at.x, y: at.y, z: glassTop }, wing)
+  const above = project({ x: at.x, y: at.y, z: glassTop + 40 }, wing)
+  const up = unit({ x: above.x - edge.x, y: above.y - edge.y })
+  const step = Math.abs(at.y) < 12 ? { x: 40, y: 0 } : { x: 0, y: 40 }
+  const side = project({ x: at.x + step.x, y: at.y + step.y, z: glassTop }, wing)
+  const dir = unit({ x: side.x - edge.x, y: side.y - edge.y })
+  const s = 3.2
+  const half = s / 2
+  const bl = { x: edge.x - dir.x * half, y: edge.y - dir.y * half }
+  const br = { x: edge.x + dir.x * half, y: edge.y + dir.y * half }
+  const tl = { x: bl.x + up.x * s, y: bl.y + up.y * s }
+  const tr = { x: br.x + up.x * s, y: br.y + up.y * s }
+  const top = { x: edge.x + up.x * s, y: edge.y + up.y * s }
+  const pts = [bl, br, tr, tl].map((p) => `${n(p.x)},${n(p.y)}`).join(" ")
+  return {
+    markup: `<polygon data-part="clamp" points="${pts}" fill="#3A3A3A" stroke="none"/>`,
+    top,
+  }
 }
 
 function planClamp(tube: { a: V3; b: V3 }, glass: { a: { x: number; y: number }; b: { x: number; y: number } }[], map: (p: { x: number; y: number }) => P2): string {
@@ -940,13 +920,12 @@ function planClamp(tube: { a: V3; b: V3 }, glass: { a: { x: number; y: number };
   if (bestD > 40) return ""
   const p = map(best)
   const glassDir = unit(dir)
-  const halfAlong = map({ x: best.x + glassDir.x * (style.connectorAlongMm / 2), y: best.y + glassDir.y * (style.connectorAlongMm / 2) })
-  const norm = { x: -glassDir.y, y: glassDir.x }
-  const halfAcross = map({ x: best.x + norm.x * 9, y: best.y + norm.y * 9 })
-  const alongV = { x: halfAlong.x - p.x, y: halfAlong.y - p.y }
-  const acrossV = { x: halfAcross.x - p.x, y: halfAcross.y - p.y }
-  const corner = (sx: number, sy: number) => `${n(p.x + alongV.x * sx + acrossV.x * sy)},${n(p.y + alongV.y * sx + acrossV.y * sy)}`
-  return `<polygon data-part="plan" data-plan="clamp" points="${corner(1, 1)} ${corner(-1, 1)} ${corner(-1, -1)} ${corner(1, -1)}" fill="#111111" stroke="#111111" stroke-width="0.15"/>`
+  const neighbor = map({ x: best.x + glassDir.x * 20, y: best.y + glassDir.y * 20 })
+  const along = unit({ x: neighbor.x - p.x, y: neighbor.y - p.y })
+  const nrm = { x: -along.y, y: along.x }
+  const side = 1.2
+  const corner = (sx: number, sy: number) => `${n(p.x + along.x * side * sx + nrm.x * side * sy)},${n(p.y + along.y * side * sx + nrm.y * side * sy)}`
+  return `<polygon data-part="plan" data-plan="clamp" points="${corner(1, 1)} ${corner(-1, 1)} ${corner(-1, -1)} ${corner(1, -1)}" fill="#3A3A3A" stroke="none"/>`
 }
 
 function paneId(pane: Model["panes"][number], index: number): string {
@@ -998,24 +977,47 @@ function profileStrip(a: P2, b: P2, fill: string, stroke: string): string {
   return poly(pts, fill, stroke, 0.25, `data-part="profile"`)
 }
 
-function angleGlyph(glass: P2, wall: P2, kind: 90 | 45): string {
-  const bar = unit2(wall, glass)
-  const side = bar.x >= 0 ? 1 : -1
-  const s = 3.1
-  if (kind === 90) {
-    const x0 = glass.x - side * 1.4
-    const y0 = glass.y - 0.55
-    const x1 = x0 - side * s
-    const y1 = y0 - s
-    return `<polyline data-part="angle-mark" fill="none" stroke="#1A1A1A" stroke-width="0.32" points="${n(x1)},${n(y0)} ${n(x0)},${n(y0)} ${n(x0)},${n(y1)}"/>`
+function angleNote(from: P2, to: P2, kind: 90 | 45, markup: string[]): string {
+  const bar = unit2(to, from)
+  const len = Math.hypot(to.x - from.x, to.y - from.y)
+  const label = kind === 90 ? "90°" : "45°"
+  const plate = textSize(label, 7)
+  const nrm = { x: -bar.y, y: bar.x }
+  const svg = markup.join("\n")
+  const clear = (box: { x: number; y: number; w: number; h: number }, shelf: P2[]) => {
+    const area = { x: box.x - 0.55, y: box.y - 0.55, w: box.w + 1.1, h: box.h + 1.1 }
+    if (area.x < 9 || area.y < 30 || area.x + area.w > sheet.widthMm - 9) return false
+    for (const match of svg.matchAll(/<line\b([^>]*)\/>/g)) {
+      const part = /data-part="([^"]+)"/.exec(match[1])?.[1] ?? ""
+      if (part === "header-rule" || part === "plan" || part === "angle-mark") continue
+      if (segmentHitsBox(attrNum(match[1], "x1"), attrNum(match[1], "y1"), attrNum(match[1], "x2"), attrNum(match[1], "y2"), area)) return false
+    }
+    for (const match of svg.matchAll(/<text\b([^>]*)>/g)) {
+      const w = attrNum(match[1], "data-box-w")
+      const h = attrNum(match[1], "data-box-h")
+      const other = { x: attrNum(match[1], "x") - w / 2, y: attrNum(match[1], "y") - h / 2, w, h }
+      if (boxesOverlap(area, other, 0.3)) return false
+    }
+    if (segmentHitsBox(shelf[0].x, shelf[0].y, shelf[1].x, shelf[1].y, area)) return false
+    return true
   }
-  const radius = 7.4
-  const start = { x: glass.x - side * radius, y: glass.y - 0.15 }
-  const end = { x: glass.x + bar.x * radius, y: glass.y + bar.y * radius }
-  const sweep = bar.y < 0 ? (side > 0 ? 1 : 0) : (side > 0 ? 0 : 1)
-  const label = { x: glass.x - side * (radius + 2.2), y: glass.y - radius - 0.6 }
-  return `<path data-part="angle-mark" d="M ${n(start.x)} ${n(start.y)} A ${n(radius)} ${n(radius)} 0 0 ${sweep} ${n(end.x)} ${n(end.y)}" fill="none" stroke="#1A1A1A" stroke-width="0.28"/>
-  <text x="${n(label.x)}" y="${n(label.y)}" font-size="2.3" fill="#1A1A1A" text-anchor="middle" dominant-baseline="middle" data-part="angle-mark">45°</text>`
+  const signs = [nrm.y > 0 ? -1 : 1, nrm.y > 0 ? 1 : -1]
+  for (const sign of signs) {
+    for (const along of [Math.min(len * 0.42, 7), Math.min(len * 0.22, 4), Math.min(len * 0.7, 12), 3.2]) {
+      for (const off of [6.2, 9, 4.2, 12]) {
+        const start = { x: from.x + bar.x * along + nrm.x * sign * off, y: from.y + bar.y * along + nrm.y * sign * off }
+        const end = { x: start.x + 5.2, y: start.y }
+        const tx = end.x + plate.w / 2 + 1.6
+        const box = { x: tx - plate.w / 2, y: start.y - plate.h / 2, w: plate.w, h: plate.h }
+        if (!clear(box, [start, end])) continue
+        return `<line data-part="angle-mark" x1="${n(start.x)}" y1="${n(start.y)}" x2="${n(end.x)}" y2="${n(end.y)}" stroke="#1A1A1A" stroke-width="0.28"/>
+  ${text(tx, start.y, label, 7, "#1A1A1A")}`
+      }
+    }
+  }
+  const start = { x: from.x + nrm.x * signs[0] * 8, y: from.y + nrm.y * signs[0] * 8 }
+  return `<line data-part="angle-mark" x1="${n(start.x)}" y1="${n(start.y)}" x2="${n(start.x + 5.2)}" y2="${n(start.y)}" stroke="#1A1A1A" stroke-width="0.28"/>
+  ${text(start.x + 5.2 + plate.w / 2 + 1.6, start.y, label, 7, "#1A1A1A")}`
 }
 
 function depthFaceMark(pts: P2[]): string {
@@ -1530,7 +1532,7 @@ function leaderToBox(anchor: P2, spot: P2, boxW: number, boxH: number): string {
   const tx = Math.abs(ux) < 1e-4 ? Number.POSITIVE_INFINITY : (boxW / 2) / Math.abs(ux)
   const ty = Math.abs(uy) < 1e-4 ? Number.POSITIVE_INFINITY : (boxH / 2) / Math.abs(uy)
   const stop = Math.min(tx, ty) + 2.6
-  if (len - stop < 1.4 || stop > len) return ""
+  if (len - stop < 6 || stop > len) return ""
   const tip = { x: spot.x - ux * stop, y: spot.y - uy * stop }
   const box = { x: spot.x - boxW / 2, y: spot.y - boxH / 2, w: boxW, h: boxH }
   if (segmentHitsBox(anchor.x, anchor.y, tip.x, tip.y, box)) return ""
