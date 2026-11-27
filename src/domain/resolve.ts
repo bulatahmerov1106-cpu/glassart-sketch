@@ -19,6 +19,49 @@ export type Pane = {
 
 export type Seg = { a: V3; b: V3; wing?: "right"; endWing?: "right"; profile?: "stabilizer" | "wall-edge" | "tube" }
 
+/** Внутренняя грань стены по глубине: points 0 и 3 — ближний торец, 1 и 2 — дальний. */
+export type WallFace = { points: V3[]; wing?: "right"; farWing?: "right" }
+
+export const faceDepthMm = 310
+export const faceDropMm = 160
+export const seatAlongMm = 205
+export const seatDropMm = 64
+
+/** Светлый параллелограмм внутренней грани от верхней кромки стекла в глубину. */
+export function innerFace(origin: { x: number; y: number }, dir: { x: number; y: number }, h: number, depth = faceDepthMm): V3[] {
+  const len = Math.hypot(dir.x, dir.y) || 1
+  const ux = dir.x / len
+  const uy = dir.y / len
+  const far = { x: origin.x + ux * depth, y: origin.y + uy * depth }
+  return [
+    { x: origin.x, y: origin.y, z: h },
+    { x: far.x, y: far.y, z: h },
+    { x: far.x, y: far.y, z: h - faceDropMm },
+    { x: origin.x, y: origin.y, z: h - faceDropMm },
+  ]
+}
+
+/** Вертикальная полоса задней стены между двумя углами. */
+export function bandFace(a: { x: number; y: number }, b: { x: number; y: number }, h: number): V3[] {
+  return [
+    { x: a.x, y: a.y, z: h },
+    { x: b.x, y: b.y, z: h },
+    { x: b.x, y: b.y, z: h - faceDropMm },
+    { x: a.x, y: a.y, z: h - faceDropMm },
+  ]
+}
+
+/** Точка крепления внутри грани: по стене, ниже верхней кромки. */
+export function seatOnFace(origin: { x: number; y: number }, dir: { x: number; y: number }, h: number, along = seatAlongMm): V3 {
+  const len = Math.hypot(dir.x, dir.y) || 1
+  const reach = Math.min(Math.max(80, along), faceDepthMm - 80)
+  return {
+    x: origin.x + (dir.x / len) * reach,
+    y: origin.y + (dir.y / len) * reach,
+    z: h - seatDropMm,
+  }
+}
+
 export type Model = {
   /** −1: глубина влево-вверх, +1: вправо-вверх. */
   depthSign: -1 | 1
@@ -27,6 +70,8 @@ export type Model = {
   walls: V3[][]
   /** Стены правого крыла: проекция в противоположную сторону. */
   rightWalls?: V3[][]
+  /** Внутренние грани стен по глубине, на них лежат пластины и фланцы. */
+  wallFaces?: WallFace[]
   profile: Seg | null
   joint: Seg | null
   hinges: V3[]
@@ -55,7 +100,7 @@ export type Model = {
   seals: Seg[]
   dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3; shelf?: boolean; beside?: "down"; wing?: "right" }[]
   fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right"; plate?: boolean; profile?: "stabilizer" | "flange" }[]
-  extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string; leader?: boolean }[]
+  extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string; leader?: boolean; wing?: "right" }[]
   towel: Seg | null
   mark449: V3 | null
 }
@@ -165,34 +210,31 @@ function resolveL(sketch: Sketch): Model {
       const into = frontWallX === 0 ? 1 : -1
       const reach = Math.min(260, frontFixed.width - 8)
       const joint = z0(frontWallX, 0, h)
+      const plate = seatOnFace({ x: frontWallX, y: 0 }, { x: 0, y: 1 }, h)
       bars.push({ a: z0(frontWallX + into * reach, 0, h), b: joint, profile: "stabilizer" })
-      bars.push({ a: joint, b: z0(frontWallX, 260, h), profile: "stabilizer" })
-      fittings.push({ at: z0(frontWallX, 260, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
-      bars.push({ a: z0(frontWallX, 0, h), b: z0(frontWallX, Math.min(depth - 30, 340), h), profile: "wall-edge" })
+      bars.push({ a: joint, b: plate, profile: "stabilizer" })
+      fittings.push({ at: plate, size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
     } else if (ret) {
       const into = side === "left" ? 1 : -1
       const reach = Math.min(260, depth - 8)
       const joint = z0(cornerX, depth, h)
+      const plate = seatOnFace({ x: cornerX, y: depth }, { x: into, y: 0 }, h, Math.min(seatAlongMm, Math.max(120, frontSum - 40)))
       bars.push({ a: z0(cornerX, depth - reach, h), b: joint, profile: "stabilizer" })
-      bars.push({ a: joint, b: z0(cornerX + into * 260, depth, h), profile: "stabilizer" })
-      fittings.push({ at: z0(cornerX + into * 260, depth, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
-      const along = Math.min(340, Math.max(120, frontSum - 24))
-      bars.push({ a: joint, b: z0(cornerX + into * along, depth, h), profile: "wall-edge" })
+      bars.push({ a: joint, b: plate, profile: "stabilizer" })
+      fittings.push({ at: plate, size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
     }
   } else if ((mode === "wall_90" || mode === "wall_45") && ret) {
     const frontWallX = side === "left" ? frontSum : 0
     const sign: 1 | -1 = side === "left" ? 1 : -1
     const fixedFront = panes.find((pane) => pane.kind === "fixed" && pane.role === "front")
-    const bar = fixedFront
+    const raw = fixedFront
       ? placeBrace(mode, frontWallX, sign, h, sketch.bar?.wall_distance, Math.min(fixedFront.a.x, fixedFront.b.x), Math.max(fixedFront.a.x, fixedFront.b.x)).bar
       : braceOnReturn(mode, cornerX, side === "left" ? 1 : -1, depth, h, sketch.bar?.wall_distance)
+    const pane = fixedFront ? { lo: Math.min(fixedFront.a.x, fixedFront.b.x), hi: Math.max(fixedFront.a.x, fixedFront.b.x) } : undefined
+    const bar = parkOnWall(raw, h, fixedFront ? frontWallX : null, mode, pane)
     bars.push({ ...bar, profile: "tube" })
     fittings.push({ at: bar.a, size: style.connectorPaper, label: "коннектор", labelAt: "below", profile: "flange" })
     fittings.push({ at: bar.b, size: style.wallFittingPaper, profile: "flange" })
-    const onSideWall = Math.abs(bar.b.x - frontWallX) < 1
-    bars.push(onSideWall
-      ? { a: z0(frontWallX, 0, h), b: { ...bar.b, z: h }, profile: "wall-edge" }
-      : { a: z0(cornerX, bar.b.y, h), b: { ...bar.b, z: h }, profile: "wall-edge" })
   }
 
   const walls: V3[][] = []
@@ -256,8 +298,10 @@ function resolveL(sketch: Sketch): Model {
       const at = doorPane ? z0((doorPane.a.x + doorPane.b.x) / 2, 0, bz) : mid(bars[0].a, bars[0].b)
       extraLabels.push({ at, text: barName, dy: 6.4 })
     } else {
-      const shown = bars.find((bar) => bar.profile !== "wall-edge") ?? bars[0]
-      extraLabels.push({ at: mid(shown.a, shown.b), text: barName, dy: 8, leader: true })
+      const arm = bars.find((bar) => bar.profile === "stabilizer" && Math.abs(bar.a.y - bar.b.y) > 20)
+      const tube = bars.find((bar) => bar.profile === "tube")
+      const shown = arm ?? tube ?? bars[0]
+      extraLabels.push({ at: shown.b, text: barName, dy: 16, leader: true, wing: shown.wing })
     }
   }
   if (sketch.handles) {
@@ -273,11 +317,26 @@ function resolveL(sketch: Sketch): Model {
     if (name) extraLabels.push({ at: z0(center.x - 36, 0, Math.max(center.z - 90, 120)), text: name })
   }
 
+  const wallFaces: WallFace[] = []
+  if (mode === "stabilizer" || mode === "wall_90" || mode === "wall_45") {
+    const frontWallX = side === "left" ? frontSum : 0
+    const lands = bars.filter((bar) => Math.abs(bar.b.x - frontWallX) < 1.5 && bar.b.y > 30 && bar.b.y < depth - 30)
+    if (lands.length) {
+      const reach = Math.min(depth - 40, Math.max(faceDepthMm, ...lands.map((bar) => bar.b.y + 100)))
+      wallFaces.push({ points: innerFace({ x: frontWallX, y: 0 }, { x: 0, y: 1 }, h, reach) })
+    }
+    else if (ret) {
+      const into = side === "left" ? 1 : -1
+      wallFaces.push({ points: bandFace({ x: cornerX, y: depth }, { x: cornerX + into * Math.min(frontSum, faceDepthMm) }, h) })
+    }
+  }
+
   return {
     depthSign,
     height: h,
     panes,
     walls,
+    wallFaces,
     profile: null,
     joint,
     hinges,
@@ -350,6 +409,25 @@ function swingHandle(sketch: Sketch, door: Pane, hingeEdge: Side): Model["handle
 function braceReach(asked: number | undefined, span: number): number {
   const wanted = asked && asked > 0 ? asked : 400
   return Math.max(80, Math.min(wanted, Math.max(80, span - 40)))
+}
+
+/** Конец штанги — внутри грани стены, угол в плане сохраняется. */
+function parkOnWall(bar: Seg, h: number, frontWallX: number | null, mode: "wall_90" | "wall_45", pane?: { lo: number; hi: number }): Seg {
+  if (frontWallX != null && Math.abs(bar.b.x - frontWallX) < 1.5) {
+    const dx = bar.a.x - frontWallX
+    const diagonal = mode === "wall_45" && Math.abs(Math.abs(dx) - Math.abs(bar.b.y - bar.a.y)) < 3
+    if (diagonal) {
+      const along = Math.min(seatAlongMm, Math.max(80, Math.abs(dx) || seatAlongMm))
+      const signX = Math.sign(dx) || (frontWallX > 0 ? -1 : 1)
+      const glassX = frontWallX + signX * along
+      const onPane = !pane || (glassX >= pane.lo - 1 && glassX <= pane.hi + 1)
+      if (onPane) return { ...bar, a: { x: glassX, y: 0, z: h }, b: { x: frontWallX, y: along, z: h - seatDropMm } }
+      return { ...bar, b: { ...bar.b, z: h - seatDropMm } }
+    }
+    const along = Math.min(seatAlongMm, Math.max(80, bar.b.y || seatAlongMm))
+    return { ...bar, a: { ...bar.a, z: h }, b: { x: frontWallX, y: along, z: h - seatDropMm } }
+  }
+  return { ...bar, b: { ...bar.b, z: h - seatDropMm } }
 }
 
 function brace90(frontWallX: number, h: number, distance: number): Seg {
@@ -440,15 +518,14 @@ function resolveWalk(sketch: Sketch): Model {
     bars.push({ a: c, b: m, profile: "tube" })
     fittings.push({ at: c, size: style.connectorPaper, label: "коннектор", labelAt: "below", profile: "flange" })
     fittings.push({ at: m, size: style.wallFittingPaper, profile: "flange" })
-    bars.push({ a: z0(Math.max(0, freeX - 90), d, h), b: z0(Math.min(w, freeX + 90), d, h), profile: "wall-edge" })
   } else if (mode === "stabilizer") {
     const into = wallX === 0 ? 1 : -1
     const reach = Math.min(260, w - 8)
     const joint = z0(wallX, 0, h)
+    const plate = seatOnFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h)
     bars.push({ a: z0(wallX + into * reach, 0, h), b: joint, profile: "stabilizer" })
-    bars.push({ a: joint, b: z0(wallX, 260, h), profile: "stabilizer" })
-    fittings.push({ at: z0(wallX, 260, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
-    bars.push({ a: joint, b: z0(wallX, 260, h), profile: "wall-edge" })
+    bars.push({ a: joint, b: plate, profile: "stabilizer" })
+    fittings.push({ at: plate, size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
   } else if (mode === "along_180") {
     const depth = sketch.bar?.wall_distance ?? w
     const bz = h + (sketch.bar?.lift_drawing_mm ?? style.barLiftMm)
@@ -462,7 +539,6 @@ function resolveWalk(sketch: Sketch): Model {
     bars.push({ a: c, b: m, profile: "tube" })
     fittings.push({ at: c, size: style.connectorPaper, label: "коннектор", labelAt: "below", profile: "flange" })
     fittings.push({ at: m, size: style.wallFittingPaper + 0.4, label: "шарнир", labelAt: "side", profile: "flange" })
-    bars.push({ a: z0(wallX, 0, h), b: m, profile: "wall-edge" })
   }
   const profile: Seg = { a: z0(wallX, 0, 0), b: z0(wallX, 0, h) }
   const dims: Model["dims"] = [
@@ -472,11 +548,15 @@ function resolveWalk(sketch: Sketch): Model {
   if (mode === "wall_90" || mode === "wall_45") {
     dims.push({ a: bars[0].a, b: bars[0].b, text: String(Math.round(dist(bars[0].a, bars[0].b))), offset: 8 })
   }
+  const wallFaces: WallFace[] = mode === "stabilizer"
+    ? [{ points: innerFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h) }]
+    : []
   return emptyRest({
     depthSign,
     height: h,
     panes: [pane],
     walls,
+    wallFaces,
     profile,
     bars,
     fittings,
@@ -733,8 +813,10 @@ function resolveCorner(sketch: Sketch): Model {
   const support = cornerSupport(sketch, h, frontW, sideW)
   if (support.wall) walls.push(support.wall)
   const cornerMode = sketch.bar?.mode ?? "none"
+  const wallFaces: WallFace[] = []
   if (cornerMode === "stabilizer" || cornerMode === "wall_90" || cornerMode === "wall_45") {
     for (const wall of walls) for (const point of wall) if (point.z > h) point.z = h
+    wallFaces.push({ points: innerFace({ x: frontW, y: 0 }, { x: 0, y: 1 }, h) })
   }
 
   return emptyRest({
@@ -742,6 +824,7 @@ function resolveCorner(sketch: Sketch): Model {
     height: h,
     panes,
     walls,
+    wallFaces,
     joint: { a: z0(0, 0, 0), b: z0(0, 0, h) },
     dims,
     track,
@@ -797,34 +880,32 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
   if (mode === "wall_90" || mode === "wall_45") {
     const fixed = frontW / cornerSlide.fixedDivisor
     const placed = placeBrace(mode, frontW, 1, h, sketch.bar?.wall_distance, frontW - fixed, frontW)
+    const parked = parkOnWall(placed.bar, h, frontW, mode)
     return {
-      bars: [
-        { ...placed.bar, profile: "tube" },
-        { a: z0(placed.bar.b.x, 0, h), b: { ...placed.bar.b, z: h }, profile: "wall-edge" },
-      ],
+      bars: [{ ...parked, profile: "tube" }],
       fittings: [
-        { at: placed.bar.a, size: style.connectorPaper, label: "коннектор", labelAt: "below", profile: "flange" },
-        { at: placed.bar.b, size: style.wallFittingPaper, profile: "flange" },
+        { at: parked.a, size: style.connectorPaper, label: "коннектор", labelAt: "below", profile: "flange" },
+        { at: parked.b, size: style.wallFittingPaper, profile: "flange" },
       ],
       cornerJoint: null,
       wall: null,
-      label: { at: mid(placed.bar.a, placed.bar.b), text: mode === "wall_90" ? "штанга 90°" : "штанга 45°", dy: 8, leader: true },
+      label: { at: parked.b, text: mode === "wall_90" ? "штанга 90°" : "штанга 45°", dy: 16, leader: true },
     }
   }
   if (mode === "stabilizer") {
     const fixed = frontW / cornerSlide.fixedDivisor
     const reach = Math.min(260, fixed - 8)
     const joint = z0(frontW, 0, h)
+    const plate = seatOnFace({ x: frontW, y: 0 }, { x: 0, y: 1 }, h)
     return {
       bars: [
         { a: z0(frontW - reach, 0, h), b: joint, profile: "stabilizer" },
-        { a: joint, b: z0(frontW, 260, h), profile: "stabilizer" },
-        { a: joint, b: z0(frontW, 260, h), profile: "wall-edge" },
+        { a: joint, b: plate, profile: "stabilizer" },
       ],
-      fittings: [{ at: z0(frontW, 260, h), size: style.wallFittingPaper, plate: true, profile: "stabilizer" }],
+      fittings: [{ at: plate, size: style.wallFittingPaper, plate: true, profile: "stabilizer" }],
       cornerJoint: null,
       wall: null,
-      label: { at: { x: frontW - reach / 2, y: 0, z: h }, text: "стабилизатор", dy: 8, leader: true },
+      label: { at: plate, text: "стабилизатор", dy: 16, leader: true },
     }
   }
   return { bars: [], fittings: [], cornerJoint: null, wall: null, label: null }
@@ -1110,6 +1191,7 @@ function trimNum(value: number): string {
 function emptyRest(partial: Partial<Model> & Pick<Model, "depthSign" | "height" | "panes">): Model {
   return {
     walls: [],
+    wallFaces: [],
     profile: null,
     joint: null,
     hinges: [],

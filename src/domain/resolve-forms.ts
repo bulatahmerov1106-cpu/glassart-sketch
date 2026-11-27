@@ -1,7 +1,7 @@
 import { handleLimits, hinges as hingeCfg, style } from "@/config"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
-import type { Model, Pane, Seg, V3 } from "@/domain/resolve"
-import { nicheDepth, rayHit } from "@/domain/enclosure"
+import { bandFace, innerFace, seatAlongMm, seatDropMm, seatOnFace, type Model, type Pane, type Seg, type V3, type WallFace } from "@/domain/resolve"
+import { rayHit } from "@/domain/enclosure"
 import { inwardPerp } from "@/domain/stabilizer"
 import type { Sketch, Side } from "@/domain/types"
 
@@ -85,16 +85,13 @@ function wallBand(x: number, dir: 1 | -1, h: number, y = 0, top = style.wallOver
   return [z0(x, y, -over), z0(x + dir * band, y, -over), z0(x + dir * band, y, h + top), z0(x, y, h + top)]
 }
 
-function hardwareCallout(bars: Seg[], text: string, dy = 9): Model["extraLabels"] {
+function hardwareCallout(bars: Seg[], text: string): Model["extraLabels"] {
   if (!text) return []
-  const host = bars.find((bar) => bar.profile !== "wall-edge")
+  const arm = bars.filter((bar) => bar.profile === "stabilizer")[1]
+  const tube = bars.find((bar) => bar.profile === "tube")
+  const host = arm ?? tube
   if (!host) return []
-  return [{
-    at: { x: (host.a.x + host.b.x) / 2, y: (host.a.y + host.b.y) / 2, z: host.a.z },
-    text,
-    dy,
-    leader: true,
-  }]
+  return [{ at: host.b, text, dy: 16, leader: true, wing: host.wing }]
 }
 
 function backAt(x: number, front: number, left: number, right: number): number {
@@ -109,7 +106,7 @@ function fixedPanes(panes: Pane[], role: Pane["role"] = "front"): Pane[] {
 
 const stabLen = 260
 
-/** Полка от стыка по кромке стекла, плечо от стыка по лицевой стороне стены внутрь. Обе на высоте кромки. */
+/** Полка по кромке стекла, плечо по стене, пластина внутри грани. */
 function layCornerStabilizer(
   bars: Seg[],
   fittings: Model["fittings"],
@@ -121,18 +118,13 @@ function layCornerStabilizer(
   glassRoom = stabLen,
 ) {
   const glen = Math.hypot(glassDir.x, glassDir.y) || 1
-  const wlen = Math.hypot(wallDir.x, wallDir.y) || 1
   const reach = Math.min(stabLen, Math.max(80, glassRoom - 8))
   const shelf = {
     x: junction.x + (glassDir.x / glen) * reach,
     y: junction.y + (glassDir.y / glen) * reach,
     z: h,
   }
-  const arm = {
-    x: junction.x + (wallDir.x / wlen) * stabLen,
-    y: junction.y + (wallDir.y / wlen) * stabLen,
-    z: h,
-  }
+  const arm = seatOnFace(junction, wallDir, h, Math.min(seatAlongMm, stabLen))
   const joint = { x: junction.x, y: junction.y, z: h }
   bars.push({ a: shelf, b: joint, wing, profile: "stabilizer" })
   bars.push({ a: joint, b: arm, wing, profile: "stabilizer" })
@@ -168,7 +160,6 @@ export function nichePartial(sketch: Sketch): Part {
   const fittings: Model["fittings"] = []
   const extraWalls: V3[][] = []
   const mode = sketch.bar?.mode ?? "none"
-  const back = nicheDepth(sketch)
   const hosts = fixedPanes(panes)
   const lift = sketch.bar?.lift_drawing_mm ?? style.barLiftMm
   if (mode === "along_180") {
@@ -183,30 +174,25 @@ export function nichePartial(sketch: Sketch): Part {
       if (onLeft) layCornerStabilizer(bars, fittings, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, h, undefined, host.width)
       if (onRight) layCornerStabilizer(bars, fittings, { x: total, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, h, undefined, host.width)
     }
-    const edge = Math.min(stabLen + 80, back)
-    bars.push({ a: z0(0, 0, h), b: z0(0, edge, h), profile: "wall-edge" })
-    bars.push({ a: z0(total, 0, h), b: z0(total, edge, h), profile: "wall-edge" })
   } else if (mode === "wall_90" || mode === "wall_45") {
     for (const host of hosts) {
-      const mid = (host.a.x + host.b.x) / 2
+      const wallX = Math.abs(host.a.x) <= Math.abs(host.b.x - total) ? 0 : total
       if (mode === "wall_90") {
-        const bar: Seg = { a: z0(mid, 0, h), b: z0(mid, back, h), profile: "tube" }
+        const end = seatOnFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h)
+        const bar: Seg = { a: z0(wallX, 0, h), b: end, profile: "tube" }
         bars.push(bar)
         fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, profile: "flange" })
       } else {
-        const wallX = Math.abs(host.a.x) < Math.abs(host.b.x - total) ? 0 : total
         const start = wallX === 0
           ? Math.min(host.b.x - 16, Math.max(host.a.x + 16, host.a.x + Math.min(120, host.width * 0.6)))
           : Math.max(host.a.x + 16, Math.min(host.b.x - 16, host.b.x - Math.min(120, host.width * 0.6)))
-        const run = Math.abs(start - wallX)
-        const bar: Seg = { a: z0(start, 0, h), b: z0(wallX, run, h), profile: "tube" }
+        const run = Math.min(Math.abs(start - wallX), seatAlongMm)
+        const end = seatOnFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h, run)
+        const bar: Seg = { a: z0(wallX === 0 ? run : wallX - run, 0, h), b: end, profile: "tube" }
         bars.push(bar)
         fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, profile: "flange" })
       }
     }
-    bars.push({ a: z0(0, 0, h), b: z0(0, back, h), profile: "wall-edge" })
-    bars.push({ a: z0(total, 0, h), b: z0(total, back, h), profile: "wall-edge" })
-    bars.push({ a: z0(0, back, h), b: z0(total, back, h), profile: "wall-edge" })
   }
   const dims: Model["dims"] = []
   let x = 0
@@ -219,11 +205,17 @@ export function nichePartial(sketch: Sketch): Part {
   swingCallouts(dims, placed)
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
+  const wallFaces: WallFace[] = []
+  if (flush) {
+    if (bars.some((bar) => Math.abs(bar.b.x) < 1.5 && bar.b.y > 20)) wallFaces.push({ points: innerFace({ x: 0, y: 0 }, { x: 0, y: 1 }, h) })
+    if (bars.some((bar) => Math.abs(bar.b.x - total) < 1.5 && bar.b.y > 20)) wallFaces.push({ points: innerFace({ x: total, y: 0 }, { x: 0, y: 1 }, h) })
+  }
   return {
     depthSign: -1,
     height: h,
     panes,
     walls: [wallBand(0, -1, h, 0, flush ? 0 : style.wallOverMm), wallBand(total, 1, h, 0, flush ? 0 : style.wallOverMm), ...extraWalls],
+    wallFaces,
     hinges: placed?.hinges ?? [],
     handle: placed?.handle ?? null,
     swingArrow: placed?.swingArrow ?? null,
@@ -315,8 +307,9 @@ export function uPartial(sketch: Sketch): Part {
         const candidates = [hi, lo, (lo + hi) / 2].filter((x) => x > lo - 1 && x < hi + 1)
         const x = candidates.find((item) => item - shift >= doorHi || item <= doorLo)
         if (x == null) continue
-        bars.push({ a: z0(x, 0, h), b: z0(x, y, h), profile: "tube" })
-        fittings.push({ at: z0(x, 0, h), size: style.connectorPaper, profile: "flange" }, { at: z0(x, y, h), size: style.wallFittingPaper, plate: true, profile: "flange" })
+        const end = { x, y, z: h - seatDropMm }
+        bars.push({ a: z0(x, 0, h), b: end, profile: "tube" })
+        fittings.push({ at: z0(x, 0, h), size: style.connectorPaper, profile: "flange" }, { at: end, size: style.wallFittingPaper, plate: true, profile: "flange" })
       }
     } else {
       for (const host of panes.filter((pane) => pane.kind === "fixed" && pane.role !== "front")) {
@@ -326,7 +319,7 @@ export function uPartial(sketch: Sketch): Part {
         const xHit = host.a.x + inward * rise
         if (y0 < 180) continue
         const wing = host.role === "right" ? "right" as const : undefined
-        const bar: Seg = { a: z0(host.a.x, y0, h), b: z0(xHit, host.b.y, h), wing, profile: "tube" }
+        const bar: Seg = { a: z0(host.a.x, y0, h), b: { x: xHit, y: host.b.y, z: h - seatDropMm }, wing, profile: "tube" }
         bars.push(bar)
         fittings.push({ at: bar.a, size: style.connectorPaper, wing, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing, profile: "flange" })
       }
@@ -346,14 +339,15 @@ export function uPartial(sketch: Sketch): Part {
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
   const rightWalls = [wallBand(frontSum, 1, h, right, flush ? 0 : style.wallOverMm)]
-  if (flush) {
-    bars.push({ a: z0(0, left, h), b: z0(frontSum, right, h), profile: "wall-edge", endWing: "right" })
-  }
+  const wallFaces: WallFace[] = flush
+    ? [{ points: bandFace({ x: 0, y: left }, { x: frontSum, y: right }, h), farWing: "right" }]
+    : []
   return {
     depthSign: -1,
     height: h,
     panes,
     walls: [wallBand(0, -1, h, left, flush ? 0 : style.wallOverMm), ...extraWalls],
+    wallFaces,
     rightWalls,
     hinges: placed?.hinges ?? [],
     handle: placed?.handle ?? null,
@@ -455,7 +449,7 @@ export function trapezoidPartial(sketch: Sketch): Part {
         : inward
       const hit = rayHit(origin, dir, [backWall])
       if (!hit) continue
-      const bar: Seg = { a: z0(origin.x, origin.y, h), b: z0(hit.x, hit.y, h), wing, profile: "tube" }
+      const bar: Seg = { a: z0(origin.x, origin.y, h), b: { x: hit.x, y: hit.y, z: h - seatDropMm }, wing, profile: "tube" }
       bars.push(bar)
       fittings.push({ at: bar.a, size: style.connectorPaper, wing, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing, profile: "flange" })
     }
@@ -472,15 +466,16 @@ export function trapezoidPartial(sketch: Sketch): Part {
   swingCallouts(dims, placed)
   const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
   const rightWalls = [wallBand(rightPane.b.x, 1, h, rightPane.b.y, flush ? 0 : style.wallOverMm)]
-  if (flush) {
-    bars.push({ a: { ...left.b, z: h }, b: { ...rightPane.b, z: h }, profile: "wall-edge", endWing: "right" })
-  }
+  const wallFaces: WallFace[] = flush
+    ? [{ points: bandFace(left.b, rightPane.b, h), farWing: "right" }]
+    : []
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   return {
     depthSign: -1,
     height: h,
     panes,
     walls: [wallBand(left.b.x, -1, h, left.b.y, flush ? 0 : style.wallOverMm), ...extraWalls],
+    wallFaces,
     rightWalls,
     hinges: placed?.hinges ?? [],
     handle: placed?.handle ?? null,

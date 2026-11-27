@@ -155,6 +155,13 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(arrowHead(b, { x: b.x - a.x, y: b.y - a.y }, style.accent))
   }
 
+  for (const face of model.wallFaces ?? []) {
+    const pts = face.points.map((point, index) => {
+      const far = index === 1 || index === 2
+      return at(point, far ? (face.farWing ?? face.wing) : face.wing)
+    })
+    parts.push(depthFaceMark(pts))
+  }
   for (const edge of model.bars.filter((bar) => bar.profile === "wall-edge")) {
     const a = at(edge.a, edge.wing)
     const b = at(edge.b, edge.endWing ?? edge.wing)
@@ -253,19 +260,18 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(text(p.x, p.y, pane.label, 9, style.accent2, `data-part="panel-label" data-pane="${id}" ${turn}`))
   }
   for (const extra of model.extraLabels) {
-    const p = svgP(extra.at)
-    const preferred = { x: p.x, y: p.y - (extra.dy ?? 0) }
+    const projectLabel = extra.wing === "right" ? svgR : svgP
+    const p = projectLabel(extra.at)
+    const away = p.x < sheet.widthMm / 2 ? -1 : 1
+    const preferred = extra.leader
+      ? { x: p.x + away * 14, y: p.y - (extra.dy ?? 14) }
+      : { x: p.x, y: p.y - (extra.dy ?? 0) }
     const lines = extra.lines?.length ? extra.lines : [extra.text]
     const glass = extra.paneId ? polygonById(parts, extra.paneId) : null
     const placed = placeCaption(preferred, lines, glass, parts)
     if (extra.leader) {
       const block = blockSize(lines, placed.size)
-      const dx = placed.spot.x - p.x
-      const dy = placed.spot.y - p.y
-      const len = Math.hypot(dx, dy) || 1
-      const lift = Math.min(1.35, len * 0.25)
-      const start = { x: p.x + (dx / len) * lift, y: p.y + (dy / len) * lift }
-      const leader = leaderToBox(start, placed.spot, block.w, block.h)
+      const leader = leaderToBox(p, placed.spot, block.w, block.h)
       if (leader) parts.push(leader)
     }
     parts.push(textBlock(placed.spot.x, placed.spot.y, lines, placed.size, style.barDark, extra.paneId
@@ -322,6 +328,13 @@ function collect(model: Model): { p: V3; sign: -1 | 1 }[] {
     const endSign: -1 | 1 = bar.endWing === "right" ? 1 : sign
     push(bar.a, sign)
     push(bar.b, endSign)
+  }
+  for (const face of model.wallFaces ?? []) {
+    face.points.forEach((point, index) => {
+      const far = index === 1 || index === 2
+      const wing = far ? (face.farWing ?? face.wing) : face.wing
+      push(point, wing === "right" ? 1 : base)
+    })
   }
   for (const fit of model.fittings) push(fit.at, fit.wing === "right" ? 1 : base)
   for (const dim of model.dims) {
@@ -481,6 +494,12 @@ function profileStrip(a: P2, b: P2, fill: string, stroke: string): string {
     { x: a.x + nx, y: a.y + ny },
   ]
   return poly(pts, fill, stroke, 0.25, `data-part="profile"`)
+}
+
+function depthFaceMark(pts: P2[]): string {
+  const points = pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")
+  return `<polygon points="${points}" fill="#E4E4E4" stroke="#8A8A8A" stroke-width="0.28" data-part="wall-face"/>
+  <polygon points="${points}" fill="url(#hatch)" fill-opacity="0.22" stroke="none"/>`
 }
 
 function hatch(pts: P2[]): string {
@@ -1194,7 +1213,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<(?:polyline|polygon)\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
-    if (part === "wall" || part === "track-face" || part === "frost" || part === "finish-edge" || part === "plan") continue
+    if (part === "wall" || part === "wall-face" || part === "track-face" || part === "frost" || part === "finish-edge" || part === "plan") continue
     const points = pointList(/points="([^"]+)"/.exec(attrs)?.[1] ?? "")
     const closed = part === "arrow" && points.length > 2 ? [...points, points[0]] : points
     for (let i = 1; i < closed.length; i++) {
