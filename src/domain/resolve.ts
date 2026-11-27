@@ -323,7 +323,7 @@ function resolveL(sketch: Sketch): Model {
   }
 
   const wallFaces: WallFace[] = []
-  if (mode === "stabilizer" || mode === "wall_45") {
+  if (mode === "stabilizer") {
     const frontWallX = side === "left" ? frontSum : 0
     const lands = bars.filter((bar) => Math.abs(bar.b.x - frontWallX) < 1.5 && bar.b.y > 30)
     if (lands.length) {
@@ -429,12 +429,12 @@ function frontBrace(mode: "wall_90" | "wall_45", lo: number, hi: number, wallX: 
   if (mode === "wall_90") {
     const x = touches ? glassFromWall(lo, hi, wallX) : (lo + hi) / 2
     const depth = Math.max(120, roomDepth)
-    return { a: z0(x, 0, h), b: z0(x, depth, h - seatDropMm), profile: "tube", angle: 90 }
+    return { a: z0(x, 0, h), b: z0(x, depth, h - 18), profile: "tube", angle: 90 }
   }
   if (touches) {
     const x = glassFromWall(lo, hi, wallX)
     const run = Math.abs(x - wallX)
-    return { a: z0(x, 0, h), b: z0(wallX, run, h - seatDropMm), profile: "tube", angle: 45 }
+    return { a: z0(x, 0, h), b: z0(wallX, run, h - 18), profile: "tube", angle: 45 }
   }
   const near = Math.abs(hi - wallX) < Math.abs(lo - wallX) ? hi : lo
   const dir = Math.sign(wallX - near) || 1

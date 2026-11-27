@@ -144,7 +144,7 @@ export const exampleNicheSide: Sketch = {
   },
   handle: { type: "horizontal", length: 470, center_height: 1025 },
   hinges_count: "auto",
-  bar: { mode: "wall_90", wall_distance: 360 },
+  bar: { mode: "wall_90", wall_distance: 900 },
   sheet: { format: "A4", orientation: "portrait", scale: "auto" },
 }
 

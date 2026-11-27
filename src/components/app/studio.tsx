@@ -529,11 +529,20 @@ function HardwareStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChang
           <Toggle
             value={sketch.bar?.mode ?? "none"}
             options={barOptions(sketch)}
-            onChange={(mode) => onChange({ ...sketch, bar: { ...sketch.bar, mode: mode as BarMode, wall_distance: sketch.bar?.wall_distance } })}
+            onChange={(mode) => {
+              const braced = mode === "wall_90" || mode === "wall_45"
+              const distance = sketch.layout === "niche" && braced
+                ? (sketch.bar?.wall_distance && sketch.bar.wall_distance > 0 ? sketch.bar.wall_distance : 900)
+                : sketch.bar?.wall_distance
+              onChange({ ...sketch, bar: { ...sketch.bar, mode: mode as BarMode, wall_distance: distance } })
+            }}
           />
         </Field>
       )}
-      {sketch.layout !== "slide_line" && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45" || sketch.layout === "walkin" && (sketch.bar?.mode === "along_180" || sketch.bar?.mode === "stabilizer")) && (
+      {sketch.layout === "niche" && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45") && (
+        <MmField label="Глубина до задней стены, мм" value={sketch.bar?.wall_distance ?? 900} onEditing={onEditing} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
+      )}
+      {sketch.layout === "walkin" && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45" || sketch.bar?.mode === "along_180" || sketch.bar?.mode === "stabilizer") && (
         <MmField label="Вылет до стены, мм" value={sketch.bar?.wall_distance ?? 400} onEditing={onEditing} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
       )}
       {sketch.layout === "slide_line" && sketch.slide && (

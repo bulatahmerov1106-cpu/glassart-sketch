@@ -716,6 +716,34 @@ test("AC-21 скоба 200–800 строится, вне диапазона н�
   }
 })
 
+test("вид сверху показывает штангу трубкой и угол", () => {
+  const straight = structuredClone(exampleNicheSide)
+  straight.bar = { mode: "wall_90", wall_distance: 900 }
+  const right = renderSheet(straight)
+  assert.match(right, /Вид сверху/)
+  assert.match(right, /штанга 90°/)
+  assert.match(right, /data-part="plan"/)
+  const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
+  assert.match(ui, /Глубина до задней стены, мм/)
+  const angled = structuredClone(exampleNicheSide)
+  angled.bar = { mode: "wall_45", wall_distance: 900 }
+  const sheet45 = renderSheet(angled)
+  assert.match(sheet45, /Вид сверху/)
+  assert.match(sheet45, /45°/)
+  assert.match(sheet45, /data-part="flange-ring"/)
+  assert.match(sheet45, /data-part="bar-highlight"/)
+  const bar = resolve(angled).bars.find((item) => item.profile === "tube")
+  assert.ok(bar)
+  assert.ok(Math.abs(Math.abs(bar.a.x - bar.b.x) - Math.abs(bar.a.y - bar.b.y)) < 1)
+  const upright = resolve(straight).bars.find((item) => item.profile === "tube")
+  assert.ok(upright && Math.abs(upright.a.x - upright.b.x) < 1 && upright.b.y === 900)
+  const side = structuredClone(exampleULeft)
+  side.bar = { mode: "stabilizer" }
+  const stab = renderSheet(side)
+  assert.match(stab, /Вид сверху/)
+  assert.match(stab, /стабилизатор/)
+})
+
 test("штанга Г-образной: труба, 90°, 45° к стене, стабилизатор и отсутствие", () => {
   const labels: Record<string, string> = {
     along_180: "труба",

@@ -6,7 +6,7 @@ const C45 = Math.cos(Math.PI / 4)
 
 export function nicheDepth(sketch: Sketch): number {
   const asked = sketch.bar?.wall_distance
-  return asked && asked > 0 ? asked : 400
+  return asked && asked > 0 ? asked : 900
 }
 
 /** Контур душевой в плане. Граница — внутренняя сторона стен. */

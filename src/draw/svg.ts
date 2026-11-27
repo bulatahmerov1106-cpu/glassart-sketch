@@ -1,5 +1,6 @@
 import { projection, scaleSeries, sheet, style } from "@/config"
 import { glassOf, metalOf, type GlassTone, type Metal } from "@/domain/finish"
+import { enclosureOf } from "@/domain/enclosure"
 import { cornerGlasses, resolve, slidingOverall, type Model, type V3 } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
@@ -195,6 +196,9 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(
       `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${width}" stroke-linecap="${cap}"/>`,
     )
+    if (tube) {
+      parts.push(`<line data-part="bar-highlight" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#F7F4EE" stroke-width="${n(width * 0.34)}" stroke-linecap="round"/>`)
+    }
     if (tube && bar.angle) parts.push(angleGlyph(a, b, bar.angle))
   }
   for (const fit of model.fittings) {
@@ -279,6 +283,8 @@ export function renderSheet(sketch: Sketch): string {
       ? `data-part="handle-label" data-id="${extra.paneId}"`
       : `data-part="label"`))
   }
+  const top = topView(sketch, model)
+  if (top) parts.push(top)
 
   return `<svg xmlns="http://www.w3.org/2000/svg" data-part="sheet" data-layout="${sketch.layout}" viewBox="0 0 ${sheet.widthMm} ${sheet.heightMm}" width="100%" height="100%" font-family="Liberation Sans, Arial, sans-serif">
   <rect width="${sheet.widthMm}" height="${sheet.heightMm}" fill="#ffffff"/>
@@ -395,6 +401,166 @@ function planView(sketch: Sketch): string {
     ${text(paper[1].x + 4, paper[1].y + 3.4, "135°", 6.4, style.accent2, `data-role="header"`)}
     ${text(paper[2].x - 8, paper[2].y + 3.4, "135°", 6.4, style.accent2, `data-role="header"`)}
   </g>`
+}
+
+function topView(sketch: Sketch, model: Model): string {
+  const mode = sketch.bar?.mode
+  if (mode !== "wall_90" && mode !== "wall_45" && mode !== "stabilizer") return ""
+  const bars = model.bars.filter((bar) => bar.profile === "tube" || bar.profile === "stabilizer")
+  if (!bars.length) return ""
+  const glass = model.panes.map((pane) => ({ a: { x: pane.a.x, y: pane.a.y }, b: { x: pane.b.x, y: pane.b.y } }))
+  const walls = planWalls(sketch)
+  const cloud = [
+    ...glass.flatMap((seg) => [seg.a, seg.b]),
+    ...walls.flatMap((seg) => [seg.a, seg.b]),
+    ...bars.flatMap((bar) => [{ x: bar.a.x, y: bar.a.y }, { x: bar.b.x, y: bar.b.y }]),
+  ]
+  const minX = Math.min(...cloud.map((p) => p.x))
+  const maxX = Math.max(...cloud.map((p) => p.x))
+  const minY = Math.min(...cloud.map((p) => p.y))
+  const maxY = Math.max(...cloud.map((p) => p.y))
+  const box = sketch.layout === "trapezoid"
+    ? { x: 12, y: 252, w: 78, h: 36 }
+    : { x: 126, y: 252, w: 72, h: 36 }
+  const scale = Math.min((box.w - 16) / Math.max(maxX - minX, 1), (box.h - 14) / Math.max(maxY - minY, 1))
+  const ox = box.x + 8 - minX * scale
+  const oy = box.y + box.h - 6 + minY * scale
+  const map = (p: { x: number; y: number }) => ({ x: ox + p.x * scale, y: oy - p.y * scale })
+  const bits: string[] = []
+  bits.push(`<rect data-part="plan" x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" fill="#FBF9F4" stroke="${style.frameColor}" stroke-width="0.3"/>`)
+  const caption = mode === "stabilizer" ? "Вид сверху" : `Вид сверху · ${mode === "wall_90" ? "штанга 90°" : "штанга 45°"}`
+  bits.push(text(box.x + box.w / 2, box.y - 2.6, caption, 5.6, style.frameColor, `font-weight="700" data-role="header" data-part="plan"`))
+  const mid = cloud.reduce((sum, p) => ({ x: sum.x + p.x, y: sum.y + p.y }), { x: 0, y: 0 })
+  mid.x /= cloud.length
+  mid.y /= cloud.length
+  for (const wall of walls) {
+    const a = map(wall.a)
+    const b = map(wall.b)
+    const outward = { x: (wall.a.x + wall.b.x) / 2 - mid.x, y: (wall.a.y + wall.b.y) / 2 - mid.y }
+    const band = offsetBand(a, b, outward, 3.2)
+    bits.push(`<polygon data-part="plan" points="${band.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="${style.wallFill}" stroke="${style.wallEdge}" stroke-width="0.25"/>`)
+    bits.push(`<polygon data-part="plan" points="${band.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="url(#hatch)" fill-opacity="0.45" stroke="none"/>`)
+  }
+  for (const seg of glass) {
+    const a = map(seg.a)
+    const b = map(seg.b)
+    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.7"/>`)
+  }
+  const tubes = bars.filter((bar) => bar.profile === "tube")
+  const braces = tubes.length ? tubes : bars.filter((bar) => bar.profile === "stabilizer")
+  for (const bar of braces) {
+    const a = map({ x: bar.a.x, y: bar.a.y })
+    const b = map({ x: bar.b.x, y: bar.b.y })
+    const width = bar.profile === "stabilizer" ? 1.7 : 1.45
+    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.frameColor}" stroke-width="${width + 0.45}" stroke-linecap="round"/>`)
+    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#C5CDD4" stroke-width="${width}" stroke-linecap="round"/>`)
+    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#F7F4EE" stroke-width="0.35" stroke-linecap="round"/>`)
+  }
+  if (mode === "stabilizer") {
+    const joint = bars.find((bar) => bar.profile === "stabilizer")
+    if (joint) {
+      const at = map({ x: joint.b.x, y: joint.b.y })
+      bits.push(text(at.x + 8, at.y + 3, "стабилизатор", 4.6, style.barDark, `data-role="header" data-part="plan"`))
+    }
+    return `<g data-part="plan">${bits.join("")}</g>`
+  }
+  const sample = tubes[0]
+  if (!sample) return `<g data-part="plan">${bits.join("")}</g>`
+  const length = Math.round(Math.hypot(sample.b.x - sample.a.x, sample.b.y - sample.a.y))
+  const a = map({ x: sample.a.x, y: sample.a.y })
+  const b = map({ x: sample.b.x, y: sample.b.y })
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy) || 1
+  const nx = -dy / len
+  const ny = dx / len
+  const gap = 4.2
+  const da = { x: a.x + nx * gap, y: a.y + ny * gap }
+  const db = { x: b.x + nx * gap, y: b.y + ny * gap }
+  bits.push(`<line data-part="plan" x1="${n(da.x)}" y1="${n(da.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.edge}" stroke-width="0.25"/>`)
+  bits.push(text((da.x + db.x) / 2, (da.y + db.y) / 2 - 1.3, String(length), 4.8, style.frameColor, `data-role="header" data-part="plan"`))
+  const wall = wallDirection(sample, walls)
+  const incoming = unit({ x: sample.a.x - sample.b.x, y: sample.a.y - sample.b.y })
+  const origin = mode === "wall_90" ? a : b
+  const from = mode === "wall_90" ? unit({ x: -sample.b.y + sample.a.y, y: sample.b.x - sample.a.x }) : wall
+  const to = mode === "wall_90" ? unit({ x: sample.b.x - sample.a.x, y: sample.b.y - sample.a.y }) : incoming
+  const fromP = mapDir(from)
+  const toP = mapDir(to)
+  bits.push(`<path data-part="plan" d="${arcPath(origin, fromP, toP, mode === "wall_90" ? 4.6 : 5.2)}" fill="none" stroke="${style.frameColor}" stroke-width="0.28"/>`)
+  bits.push(text(origin.x + (fromP.x + toP.x) * 4.2, origin.y + (fromP.y + toP.y) * 4.2, mode === "wall_90" ? "90°" : "45°", 4.2, style.frameColor, `data-role="header" data-part="plan"`))
+  return `<g data-part="plan">${bits.join("")}</g>`
+}
+
+function planWalls(sketch: Sketch): { a: { x: number; y: number }; b: { x: number; y: number } }[] {
+  if (sketch.layout === "U") {
+    const front = sketch.front.panels.reduce((sum, panel) => sum + panel.width, 0)
+    const left = sketch.return?.panels[0]?.width ?? 0
+    const right = sketch.right?.panels[0]?.width ?? left
+    return [{ a: { x: 0, y: left }, b: { x: front, y: right } }]
+  }
+  if (sketch.layout === "L" || sketch.layout === "corner_slide") {
+    const front = sketch.front.panels.reduce((sum, panel) => sum + panel.width, 0)
+    const depth = sketch.return?.panels[0]?.width ?? 0
+    const left = (sketch.return_side ?? "left") === "left"
+    const stub = Math.min(front, depth) * 0.42
+    return left
+      ? [{ a: { x: 0, y: depth }, b: { x: stub, y: depth } }, { a: { x: front, y: 0 }, b: { x: front, y: depth * 0.5 } }]
+      : [{ a: { x: front, y: depth }, b: { x: front - stub, y: depth } }, { a: { x: 0, y: 0 }, b: { x: 0, y: depth * 0.5 } }]
+  }
+  return enclosureOf(sketch).walls
+}
+
+function wallDirection(bar: { a: V3; b: V3; angle?: 90 | 45 }, walls: { a: { x: number; y: number }; b: { x: number; y: number } }[]): { x: number; y: number } {
+  const ux = bar.b.x - bar.a.x
+  const uy = bar.b.y - bar.a.y
+  const len = Math.hypot(ux, uy) || 1
+  const dir = { x: ux / len, y: uy / len }
+  if (bar.angle !== 45) return { x: -dir.y, y: dir.x }
+  const c = Math.SQRT1_2
+  const left = { x: dir.x * c - dir.y * c, y: dir.x * c + dir.y * c }
+  const right = { x: dir.x * c + dir.y * c, y: -dir.x * c + dir.y * c }
+  const score = (d: { x: number; y: number }) => Math.max(0, ...walls.map((wall) => {
+    const wx = wall.b.x - wall.a.x
+    const wy = wall.b.y - wall.a.y
+    const wl = Math.hypot(wx, wy) || 1
+    return Math.abs(d.x * wx + d.y * wy) / wl
+  }))
+  return score(left) >= score(right) ? left : right
+}
+
+function offsetBand(a: P2, b: P2, outward: { x: number; y: number }, width: number): P2[] {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy) || 1
+  let nx = -dy / len
+  let ny = dx / len
+  if (nx * outward.x + ny * outward.y < 0) {
+    nx = -nx
+    ny = -ny
+  }
+  return [
+    a,
+    b,
+    { x: b.x + nx * width, y: b.y + ny * width },
+    { x: a.x + nx * width, y: a.y + ny * width },
+  ]
+}
+
+function unit(v: { x: number; y: number }): { x: number; y: number } {
+  const len = Math.hypot(v.x, v.y) || 1
+  return { x: v.x / len, y: v.y / len }
+}
+
+function mapDir(v: { x: number; y: number }): { x: number; y: number } {
+  return unit({ x: v.x, y: -v.y })
+}
+
+function arcPath(origin: P2, from: { x: number; y: number }, to: { x: number; y: number }, radius: number): string {
+  const a = { x: origin.x + from.x * radius, y: origin.y + from.y * radius }
+  const b = { x: origin.x + to.x * radius, y: origin.y + to.y * radius }
+  const cross = from.x * to.y - from.y * to.x
+  const sweep = cross > 0 ? 1 : 0
+  return `M ${n(a.x)} ${n(a.y)} A ${n(radius)} ${n(radius)} 0 0 ${sweep} ${n(b.x)} ${n(b.y)}`
 }
 
 function frame(): string {
