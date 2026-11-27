@@ -155,28 +155,50 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(arrowHead(b, { x: b.x - a.x, y: b.y - a.y }, style.accent))
   }
 
+  for (const edge of model.bars.filter((bar) => bar.profile === "wall-edge")) {
+    const a = at(edge.a, edge.wing)
+    const b = at(edge.b, edge.endWing ?? edge.wing)
+    parts.push(`<line data-part="wall-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.wallEdge}" stroke-width="0.32"/>`)
+  }
   const stabBars = model.bars.filter((bar) => bar.profile === "stabilizer")
   for (let i = 0; i + 1 < stabBars.length; i += 2) {
     const channel = stabBars[i]
     const arm = stabBars[i + 1]
     const wing = channel.wing
-    parts.push(stabilizerRibbon(at(channel.a, wing), at(channel.b, wing), at(arm.b, wing), metal))
-    parts.push(stabilizerPlate(channel.b, arm.b, wing, at, metal))
+    const thick = Math.max(1.2, 20 * scale)
+    const shelf = at(channel.a, wing)
+    const bend = at(channel.b, wing)
+    const tip = at(arm.b, wing)
+    parts.push(stabilizerRibbon(shelf, bend, tip, thick, metal))
+    const plate = stabilizerPlate(bend, tip, thick)
+    parts.push(
+      `<ellipse data-part="stabilizer" cx="${n(plate.x)}" cy="${n(plate.y)}" rx="${n(plate.rx)}" ry="${n(plate.ry)}" transform="rotate(${n(plate.angle)} ${n(plate.x)} ${n(plate.y)})" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`,
+    )
   }
   for (const bar of model.bars) {
-    if (bar.profile === "stabilizer") continue
+    if (bar.profile === "stabilizer" || bar.profile === "wall-edge") continue
     const a = at(bar.a, bar.wing)
-    const b = at(bar.b, bar.wing)
+    const b = at(bar.b, bar.endWing ?? bar.wing)
+    const tube = bar.profile === "tube"
+    const width = tube ? Math.max(style.barStroke, 1.9) : style.barStroke
+    const cap = tube ? "round" : "butt"
     parts.push(
-      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${style.barStroke + 0.5}" stroke-linecap="butt"/>`,
+      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${width + 0.55}" stroke-linecap="${cap}"/>`,
     )
     parts.push(
-      `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`,
+      `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${width}" stroke-linecap="${cap}"/>`,
     )
   }
   for (const fit of model.fittings) {
     if (fit.profile === "stabilizer") continue
     const p = at(fit.at, fit.wing)
+    if (fit.profile === "flange") {
+      const outer = Math.max(1.85, fit.size * 0.72)
+      const inner = outer * 0.42
+      parts.push(`<circle data-part="fitting" data-plate="1" cx="${n(p.x)}" cy="${n(p.y)}" r="${n(outer)}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`)
+      parts.push(`<circle data-part="flange-ring" cx="${n(p.x)}" cy="${n(p.y)}" r="${n(inner)}" fill="none" stroke="${metal.stroke}" stroke-width="0.18"/>`)
+      continue
+    }
     const w = fit.plate ? fit.size * 2.2 : fit.size
     const h = fit.plate ? fit.size * 1.15 : fit.size
     parts.push(
@@ -236,6 +258,16 @@ export function renderSheet(sketch: Sketch): string {
     const lines = extra.lines?.length ? extra.lines : [extra.text]
     const glass = extra.paneId ? polygonById(parts, extra.paneId) : null
     const placed = placeCaption(preferred, lines, glass, parts)
+    if (extra.leader) {
+      const block = blockSize(lines, placed.size)
+      const dx = placed.spot.x - p.x
+      const dy = placed.spot.y - p.y
+      const len = Math.hypot(dx, dy) || 1
+      const lift = Math.min(1.35, len * 0.25)
+      const start = { x: p.x + (dx / len) * lift, y: p.y + (dy / len) * lift }
+      const leader = leaderToBox(start, placed.spot, block.w, block.h)
+      if (leader) parts.push(leader)
+    }
     parts.push(textBlock(placed.spot.x, placed.spot.y, lines, placed.size, style.barDark, extra.paneId
       ? `data-part="handle-label" data-id="${extra.paneId}"`
       : `data-part="label"`))
@@ -287,8 +319,9 @@ function collect(model: Model): { p: V3; sign: -1 | 1 }[] {
   }
   for (const bar of model.bars) {
     const sign: -1 | 1 = bar.wing === "right" ? 1 : base
+    const endSign: -1 | 1 = bar.endWing === "right" ? 1 : sign
     push(bar.a, sign)
-    push(bar.b, sign)
+    push(bar.b, endSign)
   }
   for (const fit of model.fittings) push(fit.at, fit.wing === "right" ? 1 : base)
   for (const dim of model.dims) {
@@ -875,38 +908,61 @@ function placeCrampedLabel(mid: P2, along: P2, horizontal: boolean, plate: { w: 
   return best
 }
 
-function stabilizerRibbon(a: P2, bend: P2, end: P2, metal: Metal): string {
-  const half = 1.45
-  const uArm = unit2(end, bend)
-  const n = { x: -uArm.y, y: uArm.x }
-  const towardShelf = (a.x - bend.x) * n.x + (a.y - bend.y) * n.y
-  const nIn = towardShelf >= 0 ? n : { x: -n.x, y: -n.y }
-  const uShelf = unit2(bend, a)
-  const s = { x: -uShelf.y, y: uShelf.x }
-  const sIn = (nIn.x * s.x + nIn.y * s.y) >= 0 ? s : { x: -s.x, y: -s.y }
-  const band = [
-    add2(a, sIn, half),
-    add2(bend, sIn, half),
-    add2(end, nIn, half * 2),
-    end,
-    bend,
-    add2(a, sIn, -half),
-  ]
-  return poly(band, metal.fill, metal.stroke, 0.22, `data-part="stabilizer"`)
+/** Плоский Г-профиль: полка на кромке стекла, плечо по косой стены, одинаковая толщина, фаска снаружи. */
+function stabilizerRibbon(a: P2, bend: P2, end: P2, thick: number, metal: Metal): string {
+  const d1 = unit2(bend, a)
+  const d2 = unit2(end, bend)
+  const n1 = upNormal(d1)
+  const n2 = upNormal(d2)
+  const outerA = add2(a, n1, thick)
+  const outerBend = add2(bend, n1, thick)
+  const outerEnd = add2(end, n2, thick)
+  const miter = lineHit(outerA, d1, add2(bend, n2, thick), d2)
+  let chamferA = outerBend
+  let chamferE = add2(bend, n2, thick)
+  if (miter && (miter.x - bend.x) * n1.x + (miter.y - bend.y) * n1.y > thick * 0.35) {
+    const reachA = Math.hypot(miter.x - outerA.x, miter.y - outerA.y)
+    const reachE = Math.hypot(miter.x - outerEnd.x, miter.y - outerEnd.y)
+    const cut = Math.min(thick * 1.05, reachA * 0.45, reachE * 0.45)
+    chamferA = add2(miter, unit2(outerA, miter), Math.max(cut, 0.15))
+    chamferE = add2(miter, unit2(outerEnd, miter), Math.max(cut, 0.15))
+  }
+  return poly([a, bend, end, outerEnd, chamferE, chamferA, outerA], metal.fill, metal.stroke, 0.2, `data-part="stabilizer"`)
 }
 
-function stabilizerPlate(joint: V3, end: V3, wing: "right" | undefined, project: (v: V3, wing?: "right") => P2, metal: Metal): string {
-  const dx = joint.x - end.x
-  const dy = joint.y - end.y
+function stabilizerPlate(bend: P2, end: P2, thick: number): { x: number; y: number; rx: number; ry: number; angle: number } {
+  const dir = unit2(end, bend)
+  const normal = upNormal(dir)
+  const center = add2(end, normal, thick / 2)
+  const angle = Math.atan2(dir.y, dir.x) * 180 / Math.PI
+  return { x: center.x, y: center.y, rx: thick * 0.78, ry: thick * 1.05, angle }
+}
+
+function upNormal(d: P2): P2 {
+  const left = { x: d.y, y: -d.x }
+  const right = { x: -d.y, y: d.x }
+  return left.y <= right.y ? left : right
+}
+
+function lineHit(origin: P2, dir: P2, other: P2, otherDir: P2): P2 | null {
+  const den = dir.x * otherDir.y - dir.y * otherDir.x
+  if (Math.abs(den) < 1e-6) return null
+  const t = ((other.x - origin.x) * otherDir.y - (other.y - origin.y) * otherDir.x) / den
+  return { x: origin.x + dir.x * t, y: origin.y + dir.y * t }
+}
+
+function leaderToBox(anchor: P2, spot: P2, boxW: number, boxH: number): string {
+  const dx = spot.x - anchor.x
+  const dy = spot.y - anchor.y
   const len = Math.hypot(dx, dy) || 1
   const ux = dx / len
   const uy = dy / len
-  const back = 48
-  const up = 24
-  const down = 16
-  const p = (s: number, z: number) => project({ x: end.x + ux * s, y: end.y + uy * s, z }, wing)
-  const face = [p(0, end.z + up), p(back, end.z + up), p(back, end.z - down), p(0, end.z - down)]
-  return poly(face, metal.fill, metal.stroke, 0.22, `data-part="stabilizer"`)
+  const tx = Math.abs(ux) < 1e-4 ? Number.POSITIVE_INFINITY : (boxW / 2) / Math.abs(ux)
+  const ty = Math.abs(uy) < 1e-4 ? Number.POSITIVE_INFINITY : (boxH / 2) / Math.abs(uy)
+  const stop = Math.min(tx, ty) + 0.55
+  if (len - stop < 1.4) return ""
+  const tip = { x: spot.x - ux * stop, y: spot.y - uy * stop }
+  return `<line data-part="leader" x1="${n(anchor.x)}" y1="${n(anchor.y)}" x2="${n(tip.x)}" y2="${n(tip.y)}" stroke="${style.barDark}" stroke-width="0.22"/>`
 }
 
 function unit2(b: P2, a: P2): P2 {
@@ -1130,7 +1186,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<line\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? "line"
-    if (part === "header-rule" || part === "plan") continue
+    if (part === "header-rule" || part === "plan" || part === "wall-edge" || part === "leader") continue
     if (segmentHitsBox(attrNum(attrs, "x1"), attrNum(attrs, "y1"), attrNum(attrs, "x2"), attrNum(attrs, "y2"), area)) {
       hits.push(part === "dim-line" || part === "dim-ext" ? "размерная линия" : part === "handle" ? "ручка" : "линия")
     }

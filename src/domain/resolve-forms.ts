@@ -79,10 +79,22 @@ function swingCallouts(dims: Model["dims"], placed: ReturnType<typeof placeDoor>
   dims.push({ a: z0(placed.meetX, center.y, center.z - 90), b: z0(center.x, center.y, center.z - 90), text: String(Math.round(Math.abs(center.x - placed.meetX))), offset: 8 })
 }
 
-function wallBand(x: number, dir: 1 | -1, h: number, y = 0): V3[] {
+function wallBand(x: number, dir: 1 | -1, h: number, y = 0, top = style.wallOverMm): V3[] {
   const band = style.wallBandMm
   const over = style.wallOverMm
-  return [z0(x, y, -over), z0(x + dir * band, y, -over), z0(x + dir * band, y, h + over), z0(x, y, h + over)]
+  return [z0(x, y, -over), z0(x + dir * band, y, -over), z0(x + dir * band, y, h + top), z0(x, y, h + top)]
+}
+
+function hardwareCallout(bars: Seg[], text: string, dy = 9): Model["extraLabels"] {
+  if (!text) return []
+  const host = bars.find((bar) => bar.profile !== "wall-edge")
+  if (!host) return []
+  return [{
+    at: { x: (host.a.x + host.b.x) / 2, y: (host.a.y + host.b.y) / 2, z: host.a.z },
+    text,
+    dy,
+    leader: true,
+  }]
 }
 
 function backAt(x: number, front: number, left: number, right: number): number {
@@ -125,10 +137,6 @@ function layCornerStabilizer(
   bars.push({ a: shelf, b: joint, wing, profile: "stabilizer" })
   bars.push({ a: joint, b: arm, wing, profile: "stabilizer" })
   fittings.push({ at: arm, size: style.wallFittingPaper, wing, plate: true, profile: "stabilizer" })
-}
-
-function faceWall(a: { x: number; y: number }, b: { x: number; y: number }, h: number, base = 0): V3[] {
-  return [z0(a.x, a.y, base), z0(b.x, b.y, base), z0(b.x, b.y, h), z0(a.x, a.y, h)]
 }
 
 export function nichePartial(sketch: Sketch): Part {
@@ -175,27 +183,30 @@ export function nichePartial(sketch: Sketch): Part {
       if (onLeft) layCornerStabilizer(bars, fittings, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, h, undefined, host.width)
       if (onRight) layCornerStabilizer(bars, fittings, { x: total, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, h, undefined, host.width)
     }
-    extraWalls.push(faceWall({ x: 0, y: 0 }, { x: 0, y: stabLen + 20 }, h, h - 80))
-    extraWalls.push(faceWall({ x: total, y: 0 }, { x: total, y: stabLen + 20 }, h, h - 80))
+    const edge = Math.min(stabLen + 80, back)
+    bars.push({ a: z0(0, 0, h), b: z0(0, edge, h), profile: "wall-edge" })
+    bars.push({ a: z0(total, 0, h), b: z0(total, edge, h), profile: "wall-edge" })
   } else if (mode === "wall_90" || mode === "wall_45") {
-    extraWalls.push(faceWall({ x: 0, y: back }, { x: total, y: back }, h, h - 160))
     for (const host of hosts) {
       const mid = (host.a.x + host.b.x) / 2
       if (mode === "wall_90") {
-        const bar = { a: z0(mid, 0, h), b: z0(mid, back, h) }
+        const bar: Seg = { a: z0(mid, 0, h), b: z0(mid, back, h), profile: "tube" }
         bars.push(bar)
-        fittings.push({ at: bar.a, size: style.connectorPaper }, { at: bar.b, size: style.wallFittingPaper, plate: true })
+        fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, profile: "flange" })
       } else {
         const wallX = Math.abs(host.a.x) < Math.abs(host.b.x - total) ? 0 : total
         const start = wallX === 0
           ? Math.min(host.b.x - 16, Math.max(host.a.x + 16, host.a.x + Math.min(120, host.width * 0.6)))
           : Math.max(host.a.x + 16, Math.min(host.b.x - 16, host.b.x - Math.min(120, host.width * 0.6)))
         const run = Math.abs(start - wallX)
-        const bar = { a: z0(start, 0, h), b: z0(wallX, run, h) }
+        const bar: Seg = { a: z0(start, 0, h), b: z0(wallX, run, h), profile: "tube" }
         bars.push(bar)
-        fittings.push({ at: bar.a, size: style.connectorPaper }, { at: bar.b, size: style.wallFittingPaper, plate: true })
+        fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, profile: "flange" })
       }
     }
+    bars.push({ a: z0(0, 0, h), b: z0(0, back, h), profile: "wall-edge" })
+    bars.push({ a: z0(total, 0, h), b: z0(total, back, h), profile: "wall-edge" })
+    bars.push({ a: z0(0, back, h), b: z0(total, back, h), profile: "wall-edge" })
   }
   const dims: Model["dims"] = []
   let x = 0
@@ -207,11 +218,12 @@ export function nichePartial(sketch: Sketch): Part {
   dims.push({ a: z0(total + style.wallBandMm, 0, 0), b: z0(total + style.wallBandMm, 0, h), text: String(h), offset: -14 })
   swingCallouts(dims, placed)
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
+  const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
   return {
     depthSign: -1,
     height: h,
     panes,
-    walls: [wallBand(0, -1, h), wallBand(total, 1, h), ...extraWalls],
+    walls: [wallBand(0, -1, h, 0, flush ? 0 : style.wallOverMm), wallBand(total, 1, h, 0, flush ? 0 : style.wallOverMm), ...extraWalls],
     hinges: placed?.hinges ?? [],
     handle: placed?.handle ?? null,
     swingArrow: placed?.swingArrow ?? null,
@@ -220,7 +232,9 @@ export function nichePartial(sketch: Sketch): Part {
     bars,
     fittings,
     dims,
-    extraLabels: label && bars[0] ? [{ at: { x: (bars[0].a.x + bars[0].b.x) / 2, y: (bars[0].a.y + bars[0].b.y) / 2, z: h }, text: label, dy: 8 }] : [],
+    extraLabels: mode === "along_180"
+      ? (label && bars[0] ? [{ at: { x: (bars[0].a.x + bars[0].b.x) / 2, y: (bars[0].a.y + bars[0].b.y) / 2, z: h }, text: label, dy: 8 }] : [])
+      : hardwareCallout(bars, label),
   }
 }
 
@@ -301,8 +315,8 @@ export function uPartial(sketch: Sketch): Part {
         const candidates = [hi, lo, (lo + hi) / 2].filter((x) => x > lo - 1 && x < hi + 1)
         const x = candidates.find((item) => item - shift >= doorHi || item <= doorLo)
         if (x == null) continue
-        bars.push({ a: z0(x, 0, h), b: z0(x, y, h) })
-        fittings.push({ at: z0(x, 0, h), size: style.connectorPaper }, { at: z0(x, y, h), size: style.wallFittingPaper, plate: true })
+        bars.push({ a: z0(x, 0, h), b: z0(x, y, h), profile: "tube" })
+        fittings.push({ at: z0(x, 0, h), size: style.connectorPaper, profile: "flange" }, { at: z0(x, y, h), size: style.wallFittingPaper, plate: true, profile: "flange" })
       }
     } else {
       for (const host of panes.filter((pane) => pane.kind === "fixed" && pane.role !== "front")) {
@@ -312,9 +326,9 @@ export function uPartial(sketch: Sketch): Part {
         const xHit = host.a.x + inward * rise
         if (y0 < 180) continue
         const wing = host.role === "right" ? "right" as const : undefined
-        const bar: Seg = { a: z0(host.a.x, y0, h), b: z0(xHit, host.b.y, h), wing }
+        const bar: Seg = { a: z0(host.a.x, y0, h), b: z0(xHit, host.b.y, h), wing, profile: "tube" }
         bars.push(bar)
-        fittings.push({ at: bar.a, size: style.connectorPaper, wing }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing })
+        fittings.push({ at: bar.a, size: style.connectorPaper, wing, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing, profile: "flange" })
       }
     }
   }
@@ -330,17 +344,16 @@ export function uPartial(sketch: Sketch): Part {
   dims.push({ a: z0(-style.wallBandMm, left, 0), b: z0(-style.wallBandMm, left, h), text: String(h), offset: 14 })
   swingCallouts(dims, placed)
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
-  const rightWalls = [wallBand(frontSum, 1, h, right)]
-  if (mode === "stabilizer" || mode === "wall_90" || mode === "wall_45") {
-    const mid = frontSum / 2
-    extraWalls.push(faceWall({ x: 0, y: left }, { x: mid, y: backAt(mid, frontSum, left, right) }, h, h - 160))
-    rightWalls.push(faceWall({ x: mid, y: backAt(mid, frontSum, left, right) }, { x: frontSum, y: right }, h, h - 160))
+  const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
+  const rightWalls = [wallBand(frontSum, 1, h, right, flush ? 0 : style.wallOverMm)]
+  if (flush) {
+    bars.push({ a: z0(0, left, h), b: z0(frontSum, right, h), profile: "wall-edge", endWing: "right" })
   }
   return {
     depthSign: -1,
     height: h,
     panes,
-    walls: [wallBand(0, -1, h, left), ...extraWalls],
+    walls: [wallBand(0, -1, h, left, flush ? 0 : style.wallOverMm), ...extraWalls],
     rightWalls,
     hinges: placed?.hinges ?? [],
     handle: placed?.handle ?? null,
@@ -350,7 +363,9 @@ export function uPartial(sketch: Sketch): Part {
     bars,
     fittings,
     dims,
-    extraLabels: label && bars[0] ? [{ at: { x: (bars[0].a.x + bars[0].b.x) / 2, y: (bars[0].a.y + bars[0].b.y) / 2, z: h }, text: label, dy: 7 }] : [],
+    extraLabels: mode === "along_180"
+      ? (label && bars[0] ? [{ at: { x: (bars[0].a.x + bars[0].b.x) / 2, y: (bars[0].a.y + bars[0].b.y) / 2, z: h }, text: label, dy: 7 }] : [])
+      : hardwareCallout(bars, label),
   }
 }
 
@@ -428,7 +443,6 @@ export function trapezoidPartial(sketch: Sketch): Part {
     const bl = Math.hypot(back.x, back.y) || 1
     layCornerStabilizer(bars, fittings, left.b, { x: left.a.x - left.b.x, y: left.a.y - left.b.y }, { x: back.x / bl, y: back.y / bl }, h, undefined, left.width)
     layCornerStabilizer(bars, fittings, rightPane.b, { x: rightPane.a.x - rightPane.b.x, y: rightPane.a.y - rightPane.b.y }, { x: -back.x / bl, y: -back.y / bl }, h, "right", rightPane.width)
-    extraWalls.push(faceWall(left.b, { x: (left.b.x + rightPane.b.x) / 2, y: (left.b.y + rightPane.b.y) / 2 }, h, h - 160))
   } else if (mode === "wall_90" || mode === "wall_45") {
     for (const host of [left, rightPane]) {
       const inward = inwardPerp(host, interior)
@@ -441,11 +455,10 @@ export function trapezoidPartial(sketch: Sketch): Part {
         : inward
       const hit = rayHit(origin, dir, [backWall])
       if (!hit) continue
-      const bar: Seg = { a: z0(origin.x, origin.y, h), b: z0(hit.x, hit.y, h), wing }
+      const bar: Seg = { a: z0(origin.x, origin.y, h), b: z0(hit.x, hit.y, h), wing, profile: "tube" }
       bars.push(bar)
-      fittings.push({ at: bar.a, size: style.connectorPaper, wing }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing })
+      fittings.push({ at: bar.a, size: style.connectorPaper, wing, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing, profile: "flange" })
     }
-    extraWalls.push(faceWall(left.b, { x: (left.b.x + rightPane.b.x) / 2, y: (left.b.y + rightPane.b.y) / 2 }, h, h - 160))
   }
   const dims: Model["dims"] = []
   let x = 0
@@ -457,16 +470,17 @@ export function trapezoidPartial(sketch: Sketch): Part {
   dims.push({ a: rightPane.a, b: rightPane.b, text: String(rightAlong), offset: -20, along: 0.22, wing: "right" })
   dims.push({ a: z0(left.b.x, left.b.y, 0), b: z0(left.b.x, left.b.y, h), text: String(h), offset: 18 })
   swingCallouts(dims, placed)
-  const rightWalls = [wallBand(rightPane.b.x, 1, h, rightPane.b.y)]
-  if (mode === "stabilizer" || mode === "wall_90" || mode === "wall_45") {
-    rightWalls.push(faceWall({ x: (left.b.x + rightPane.b.x) / 2, y: (left.b.y + rightPane.b.y) / 2 }, rightPane.b, h, h - 160))
+  const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
+  const rightWalls = [wallBand(rightPane.b.x, 1, h, rightPane.b.y, flush ? 0 : style.wallOverMm)]
+  if (flush) {
+    bars.push({ a: { ...left.b, z: h }, b: { ...rightPane.b, z: h }, profile: "wall-edge", endWing: "right" })
   }
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   return {
     depthSign: -1,
     height: h,
     panes,
-    walls: [wallBand(left.b.x, -1, h, left.b.y), ...extraWalls],
+    walls: [wallBand(left.b.x, -1, h, left.b.y, flush ? 0 : style.wallOverMm), ...extraWalls],
     rightWalls,
     hinges: placed?.hinges ?? [],
     handle: placed?.handle ?? null,
@@ -476,6 +490,8 @@ export function trapezoidPartial(sketch: Sketch): Part {
     bars,
     fittings,
     dims,
-    extraLabels: label && bars[0] ? [{ at: { x: (bars[0].a.x + bars[0].b.x) / 2, y: (bars[0].a.y + bars[0].b.y) / 2, z: h }, text: label, dy: 6 }] : [],
+    extraLabels: mode === "along_180"
+      ? (label && bars[0] ? [{ at: { x: (bars[0].a.x + bars[0].b.x) / 2, y: (bars[0].a.y + bars[0].b.y) / 2, z: h }, text: label, dy: 6 }] : [])
+      : hardwareCallout(bars, label),
   }
 }
