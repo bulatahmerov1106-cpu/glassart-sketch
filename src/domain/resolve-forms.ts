@@ -1,7 +1,7 @@
 import { handleLimits, hinges as hingeCfg, style } from "@/config"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
-import { bandFace, innerFace, seatAlongMm, seatDropMm, seatOnFace, type Model, type Pane, type Seg, type V3, type WallFace } from "@/domain/resolve"
-import { rayHit } from "@/domain/enclosure"
+import { bandFace, faceDepthMm, innerFace, seatAlongMm, seatDropMm, seatOnFace, type Model, type Pane, type Seg, type V3, type WallFace } from "@/domain/resolve"
+import { nicheDepth, rayHit } from "@/domain/enclosure"
 import { inwardPerp } from "@/domain/stabilizer"
 import type { Sketch, Side } from "@/domain/types"
 
@@ -175,20 +175,19 @@ export function nichePartial(sketch: Sketch): Part {
       if (onRight) layCornerStabilizer(bars, fittings, { x: total, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, h, undefined, host.width)
     }
   } else if (mode === "wall_90" || mode === "wall_45") {
+    const depth = Math.max(280, nicheDepth(sketch))
     for (const host of hosts) {
-      const wallX = Math.abs(host.a.x) <= Math.abs(host.b.x - total) ? 0 : total
+      const lo = Math.min(host.a.x, host.b.x)
+      const hi = Math.max(host.a.x, host.b.x)
+      const wallX = Math.abs(lo) <= Math.abs(hi - total) ? 0 : total
+      const x = wallX === 0 ? lo + host.width * 0.5 : hi - host.width * 0.5
       if (mode === "wall_90") {
-        const end = seatOnFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h)
-        const bar: Seg = { a: z0(wallX, 0, h), b: end, profile: "tube" }
+        const bar: Seg = { a: z0(x, 0, h), b: z0(x, depth, h - 28), profile: "tube", angle: 90 }
         bars.push(bar)
         fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, profile: "flange" })
       } else {
-        const start = wallX === 0
-          ? Math.min(host.b.x - 16, Math.max(host.a.x + 16, host.a.x + Math.min(120, host.width * 0.6)))
-          : Math.max(host.a.x + 16, Math.min(host.b.x - 16, host.b.x - Math.min(120, host.width * 0.6)))
-        const run = Math.min(Math.abs(start - wallX), seatAlongMm)
-        const end = seatOnFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h, run)
-        const bar: Seg = { a: z0(wallX === 0 ? run : wallX - run, 0, h), b: end, profile: "tube" }
+        const run = Math.abs(x - wallX)
+        const bar: Seg = { a: z0(x, 0, h), b: z0(wallX, run, h - seatDropMm), profile: "tube", angle: 45 }
         bars.push(bar)
         fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, profile: "flange" })
       }
@@ -206,9 +205,19 @@ export function nichePartial(sketch: Sketch): Part {
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
   const wallFaces: WallFace[] = []
-  if (flush) {
-    if (bars.some((bar) => Math.abs(bar.b.x) < 1.5 && bar.b.y > 20)) wallFaces.push({ points: innerFace({ x: 0, y: 0 }, { x: 0, y: 1 }, h) })
-    if (bars.some((bar) => Math.abs(bar.b.x - total) < 1.5 && bar.b.y > 20)) wallFaces.push({ points: innerFace({ x: total, y: 0 }, { x: 0, y: 1 }, h) })
+  if (mode === "wall_90") {
+    const depth = Math.max(280, nicheDepth(sketch))
+    const cap = 52
+    wallFaces.push({ points: innerFace({ x: 0, y: 0 }, { x: 0, y: 1 }, h, depth, cap) })
+    wallFaces.push({ points: innerFace({ x: total, y: 0 }, { x: 0, y: 1 }, h, depth, cap) })
+    wallFaces.push({ points: bandFace({ x: 0, y: depth }, { x: total, y: depth }, h, cap) })
+  } else if (flush) {
+    for (const wallX of [0, total]) {
+      const lands = bars.filter((bar) => Math.abs(bar.b.x - wallX) < 1.5 && bar.b.y > 20)
+      if (!lands.length) continue
+      const reach = Math.max(faceDepthMm, ...lands.map((bar) => bar.b.y + 120))
+      wallFaces.push({ points: innerFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h, reach) })
+    }
   }
   return {
     depthSign: -1,
@@ -300,26 +309,27 @@ export function uPartial(sketch: Sketch): Part {
     const doorHi = doorPane ? Math.max(doorPane.a.x, doorPane.b.x) : -1
     if (mode === "wall_90") {
       for (const host of panes.filter((pane) => pane.kind === "fixed" && pane.role === "front")) {
-        const y = backAt((host.a.x + host.b.x) / 2, frontSum, left, right)
-        const shift = 0.36 * y
-        const lo = Math.min(host.a.x, host.b.x) + 30
-        const hi = Math.max(host.a.x, host.b.x) - 30
-        const candidates = [hi, lo, (lo + hi) / 2].filter((x) => x > lo - 1 && x < hi + 1)
-        const x = candidates.find((item) => item - shift >= doorHi || item <= doorLo)
-        if (x == null) continue
+        const lo = Math.min(host.a.x, host.b.x)
+        const hi = Math.max(host.a.x, host.b.x)
+        const wallX = Math.abs(lo) <= Math.abs(hi - frontSum) ? 0 : frontSum
+        const x = Math.abs(lo - wallX) < 1 || Math.abs(hi - wallX) < 1
+          ? (wallX === 0 ? lo + host.width * 0.5 : hi - host.width * 0.5)
+          : (lo + hi) / 2
+        if (x > doorLo + 1 && x < doorHi - 1) continue
+        const y = backAt(x, frontSum, left, right)
         const end = { x, y, z: h - seatDropMm }
-        bars.push({ a: z0(x, 0, h), b: end, profile: "tube" })
+        bars.push({ a: z0(x, 0, h), b: end, profile: "tube", angle: 90 })
         fittings.push({ at: z0(x, 0, h), size: style.connectorPaper, profile: "flange" }, { at: end, size: style.wallFittingPaper, plate: true, profile: "flange" })
       }
     } else {
       for (const host of panes.filter((pane) => pane.kind === "fixed" && pane.role !== "front")) {
-        const rise = Math.min(240, host.b.y * 0.35)
+        const rise = Math.min(host.b.y * 0.45, Math.max(host.width * 0.3, host.b.y - 200))
         const y0 = host.b.y - rise
         const inward = host.role === "right" ? -1 : 1
         const xHit = host.a.x + inward * rise
         if (y0 < 180) continue
         const wing = host.role === "right" ? "right" as const : undefined
-        const bar: Seg = { a: z0(host.a.x, y0, h), b: { x: xHit, y: host.b.y, z: h - seatDropMm }, wing, profile: "tube" }
+        const bar: Seg = { a: z0(host.a.x, y0, h), b: { x: xHit, y: host.b.y, z: h - seatDropMm }, wing, profile: "tube", angle: 45 }
         bars.push(bar)
         fittings.push({ at: bar.a, size: style.connectorPaper, wing, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing, profile: "flange" })
       }
@@ -443,13 +453,16 @@ export function trapezoidPartial(sketch: Sketch): Part {
       const ux = (host.b.x - host.a.x) / host.width
       const uy = (host.b.y - host.a.y) / host.width
       const wing = host.role === "right" ? "right" as const : undefined
-      const origin = { x: host.a.x + ux * host.width * 0.55, y: host.a.y + uy * host.width * 0.55 }
+      const along = mode === "wall_90" ? 0.62 : 0.5
+      const origin = { x: host.b.x + (host.a.x - host.b.x) * along, y: host.b.y + (host.a.y - host.b.y) * along }
       const dir = mode === "wall_45"
         ? { x: ux * Math.SQRT1_2 + inward.x * Math.SQRT1_2, y: uy * Math.SQRT1_2 + inward.y * Math.SQRT1_2 }
         : inward
       const hit = rayHit(origin, dir, [backWall])
       if (!hit) continue
-      const bar: Seg = { a: z0(origin.x, origin.y, h), b: { x: hit.x, y: hit.y, z: h - seatDropMm }, wing, profile: "tube" }
+      const run = Math.hypot(hit.x - origin.x, hit.y - origin.y)
+      if (run < host.width * 0.22) continue
+      const bar: Seg = { a: z0(origin.x, origin.y, h), b: { x: hit.x, y: hit.y, z: h - seatDropMm }, wing, profile: "tube", angle: mode === "wall_90" ? 90 : 45 }
       bars.push(bar)
       fittings.push({ at: bar.a, size: style.connectorPaper, wing, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, plate: true, wing, profile: "flange" })
     }

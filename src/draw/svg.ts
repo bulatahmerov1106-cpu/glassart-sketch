@@ -195,6 +195,7 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(
       `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${width}" stroke-linecap="${cap}"/>`,
     )
+    if (tube && bar.angle) parts.push(angleGlyph(a, b, bar.angle))
   }
   for (const fit of model.fittings) {
     if (fit.profile === "stabilizer") continue
@@ -494,6 +495,26 @@ function profileStrip(a: P2, b: P2, fill: string, stroke: string): string {
     { x: a.x + nx, y: a.y + ny },
   ]
   return poly(pts, fill, stroke, 0.25, `data-part="profile"`)
+}
+
+function angleGlyph(glass: P2, wall: P2, kind: 90 | 45): string {
+  const bar = unit2(wall, glass)
+  const side = bar.x >= 0 ? 1 : -1
+  const s = 3.1
+  if (kind === 90) {
+    const x0 = glass.x - side * 1.4
+    const y0 = glass.y - 0.55
+    const x1 = x0 - side * s
+    const y1 = y0 - s
+    return `<polyline data-part="angle-mark" fill="none" stroke="#1A1A1A" stroke-width="0.32" points="${n(x1)},${n(y0)} ${n(x0)},${n(y0)} ${n(x0)},${n(y1)}"/>`
+  }
+  const radius = 7.4
+  const start = { x: glass.x - side * radius, y: glass.y - 0.15 }
+  const end = { x: glass.x + bar.x * radius, y: glass.y + bar.y * radius }
+  const sweep = bar.y < 0 ? (side > 0 ? 1 : 0) : (side > 0 ? 0 : 1)
+  const label = { x: glass.x - side * (radius + 2.2), y: glass.y - radius - 0.6 }
+  return `<path data-part="angle-mark" d="M ${n(start.x)} ${n(start.y)} A ${n(radius)} ${n(radius)} 0 0 ${sweep} ${n(end.x)} ${n(end.y)}" fill="none" stroke="#1A1A1A" stroke-width="0.28"/>
+  <text x="${n(label.x)}" y="${n(label.y)}" font-size="2.3" fill="#1A1A1A" text-anchor="middle" dominant-baseline="middle" data-part="angle-mark">45°</text>`
 }
 
 function depthFaceMark(pts: P2[]): string {
@@ -1205,7 +1226,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<line\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? "line"
-    if (part === "header-rule" || part === "plan" || part === "wall-edge" || part === "leader") continue
+    if (part === "header-rule" || part === "plan" || part === "wall-edge" || part === "leader" || part === "angle-mark") continue
     if (segmentHitsBox(attrNum(attrs, "x1"), attrNum(attrs, "y1"), attrNum(attrs, "x2"), attrNum(attrs, "y2"), area)) {
       hits.push(part === "dim-line" || part === "dim-ext" ? "размерная линия" : part === "handle" ? "ручка" : "линия")
     }
@@ -1213,7 +1234,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<(?:polyline|polygon)\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
-    if (part === "wall" || part === "wall-face" || part === "track-face" || part === "frost" || part === "finish-edge" || part === "plan") continue
+    if (part === "wall" || part === "wall-face" || part === "track-face" || part === "frost" || part === "finish-edge" || part === "plan" || part === "angle-mark") continue
     const points = pointList(/points="([^"]+)"/.exec(attrs)?.[1] ?? "")
     const closed = part === "arrow" && points.length > 2 ? [...points, points[0]] : points
     for (let i = 1; i < closed.length; i++) {
