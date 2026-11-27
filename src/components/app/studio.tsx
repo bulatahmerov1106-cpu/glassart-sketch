@@ -5,6 +5,8 @@ import { cornerSlide, glassThicknesses, glassTypes, hardwareColors, handleLimits
 import { exampleById, examples } from "@/domain/examples"
 import { blankHandle, glassChoices, handlesOf } from "@/domain/handles"
 import { applyDoorScheme, doorScheme, frontTotal, keepDoorWidth, setFrontFixed } from "@/domain/l-scheme"
+import { applyNicheScheme, applyTrapScheme, applyUScheme, nicheScheme, scaleNiche, setHingeSide, trapScheme, uScheme } from "@/domain/schemes"
+import { sideDepth } from "@/domain/resolve-forms"
 import { parseMillimetres } from "@/domain/millimetres"
 import { viewName } from "@/domain/filename"
 import { autoHingeCount } from "@/domain/hinges"
@@ -195,14 +197,20 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
     <div className="space-y-4">
       <div className="grid gap-2">
         {([
+          ["niche", "Прямая распашная", "Одна плоскость между стенами: дверь и до двух глухих."],
           ["L", "Г-образная распашная", "Дверь у угла и глухой возврат."],
+          ["U", "П-образная", "Фронт и две боковые глухие, сзади стена."],
+          ["trapezoid", "Трапеция", "Две боковые глухие и фронт, углы 135°."],
           ["slide_line", "Раздвижная в линию", "Одна глухая и одна дверь, нахлёст с одной стороны."],
-          ["corner_slide", "Угловая раздвижная", "На каждой стороне глухая у стены и дверь у угла. Двери сходятся в углу."],
+          ["corner_slide", "Раздвижная Г-образная", "На каждой стороне глухая у стены и створка к углу. Створки сходятся в углу."],
           ["walkin", "Walk-in", "Одна глухая панель со штангой."],
         ] as const).map(([id, title, hint]) => (
-          <button key={id} type="button" aria-pressed={sketch.layout === id} onClick={() => onChange(applyLayout(sketch, id))} className={`rounded-xl border px-4 py-3 text-left ${sketch.layout === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"}`}>
-            <span className="block font-medium">{title}</span>
-            <span className="mt-1 block text-sm text-[#6d665c]">{hint}</span>
+          <button key={id} type="button" aria-pressed={sketch.layout === id} onClick={() => onChange(applyLayout(sketch, id))} className={`flex gap-3 rounded-xl border px-4 py-3 text-left ${sketch.layout === id ? "border-[#1e4f5f] bg-[#eef5f4]" : "border-border bg-white"}`}>
+            <FormIcon id={id} />
+            <span>
+              <span className="block font-medium">{title}</span>
+              <span className="mt-1 block text-sm text-[#6d665c]">{hint}</span>
+            </span>
           </button>
         ))}
       </div>
@@ -258,6 +266,29 @@ function SizeStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange: (
           <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)}</p>
         </>
       )}
+      {sketch.layout === "niche" && (
+        <MmField label="Ширина фронта" value={frontTotal(sketch)} onEditing={onEditing} onChange={(total) => onChange(scaleNiche(sketch, total))} />
+      )}
+      {sketch.layout === "U" && (
+        <>
+          <MmField label="Ширина фронта" value={frontTotal(sketch)} onEditing={onEditing} onChange={(total) => onChange(scaleFrontLike(sketch, total, applyUScheme, uScheme(sketch)))} />
+          <MmField label="Глубина слева" value={sketch.return?.panels[0]?.width ?? 0} onEditing={onEditing} onChange={(width) => {
+            const rightNow = sketch.right?.panels[0]?.width ?? 0
+            const leftNow = sketch.return?.panels[0]?.width ?? 0
+            const right = rightNow === leftNow ? width : rightNow
+            onChange({ ...sketch, return: { panels: [{ kind: "fixed", width }], wall_far: true }, right: { panels: [{ kind: "fixed", width: right }] } })
+          }} />
+          <MmField label="Глубина справа" value={sketch.right?.panels[0]?.width ?? 0} onEditing={onEditing} onChange={(width) => onChange({ ...sketch, right: { panels: [{ kind: "fixed", width }] } })} />
+        </>
+      )}
+      {sketch.layout === "trapezoid" && (
+        <>
+          <MmField label="Вдоль левой стены" value={sketch.trapezoid?.leftAlong ?? 0} onEditing={onEditing} onChange={(leftAlong) => onChange({ ...sketch, trapezoid: { leftAlong, rightAlong: sketch.trapezoid?.rightAlong ?? leftAlong } })} />
+          <MmField label="Вдоль правой стены" value={sketch.trapezoid?.rightAlong ?? 0} onEditing={onEditing} onChange={(rightAlong) => onChange({ ...sketch, trapezoid: { leftAlong: sketch.trapezoid?.leftAlong ?? rightAlong, rightAlong } })} />
+          <MmField label="Ширина фронта" value={frontTotal(sketch)} onEditing={onEditing} onChange={(total) => onChange(scaleFrontLike(sketch, total, applyTrapScheme, trapScheme(sketch)))} />
+          <p className="text-sm text-[#3f3a34]">Глубина слева {Math.round(sideDepth(sketch.trapezoid?.leftAlong ?? 0))} мм, справа {Math.round(sideDepth(sketch.trapezoid?.rightAlong ?? 0))} мм. Угол фронта и боковой 135°.</p>
+        </>
+      )}
     </div>
   )
 }
@@ -290,7 +321,53 @@ function PanelsStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange:
     )
   }
   if (sketch.layout === "corner_slide") {
-    return <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)} Нахлёст на лист не выносится. Штангу выбирают на шаге фурнитуры.</p>
+    return <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)} Нахлёст на лист не выносится. Треки сходятся в углу соединителем 90°. Штангу выбирают на шаге фурнитуры.</p>
+  }
+  if (sketch.layout === "niche") {
+    const scheme = nicheScheme(sketch)
+    return (
+      <div className="space-y-3">
+        <Field label="Схема">
+          <Toggle value={scheme} options={[
+            ["door", "Только дверь"],
+            ["door-fixed", "Дверь слева, глухое справа"],
+            ["fixed-door", "Глухое слева, дверь справа"],
+            ["fixed-door-fixed", "Глухое, дверь, глухое"],
+          ]} onChange={(next) => { setNote(null); onChange(applyNicheScheme(sketch, next as typeof scheme)) }} />
+        </Field>
+        <p className="text-sm text-[#3f3a34]">Дверь {sketch.front.panels.find((panel) => panel.kind === "door")?.width ?? 0} мм. На дверь штанга не ставится.</p>
+      </div>
+    )
+  }
+  if (sketch.layout === "U") {
+    const scheme = uScheme(sketch)
+    return (
+      <div className="space-y-3">
+        <Field label="Дверь во фронте">
+          <Toggle value={scheme} options={[
+            ["center", "По центру, между глухими"],
+            ["left", "У левого угла"],
+            ["right", "У правого угла"],
+            ["full", "На весь фронт"],
+          ]} onChange={(next) => onChange(applyUScheme(sketch, next as typeof scheme))} />
+        </Field>
+        <p className="text-sm text-[#3f3a34]">Боковые всегда глухие. Дверь {sketch.front.panels.find((panel) => panel.kind === "door")?.width ?? 0} мм.</p>
+      </div>
+    )
+  }
+  if (sketch.layout === "trapezoid") {
+    const scheme = trapScheme(sketch)
+    return (
+      <div className="space-y-3">
+        <Field label="Дверь на фронте">
+          <Toggle value={scheme} options={[
+            ["full", "На весь фронт"],
+            ["door-fixed", "Дверь слева, к боковой 135°"],
+            ["fixed-door", "Дверь справа, к боковой 135°"],
+          ]} onChange={(next) => onChange(applyTrapScheme(sketch, next as typeof scheme))} />
+        </Field>
+      </div>
+    )
   }
   const scheme = doorScheme(sketch)
   const fixed = sketch.front.panels.find((panel) => panel.kind === "fixed")?.width ?? 0
@@ -327,6 +404,29 @@ function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sk
     const way = sketch.slide.fixed_side === "right" ? "вправо" : "влево"
     return <p className="text-sm text-[#3f3a34]">Дверь {door} и едет {way}, на глухую. Нахлёст только с этой стороны.</p>
   }
+  if (sketch.layout === "niche" || sketch.layout === "U" || sketch.layout === "trapezoid") {
+    const swing = sketch.front.panels.find((panel) => panel.kind === "door")?.swing
+    if (!swing) return <p className="text-sm">Сначала отметьте дверь.</p>
+    const note = sketch.layout === "trapezoid"
+      ? "135° — петля на боковую глухую. 180° — на глухое фронта."
+      : sketch.layout === "U"
+        ? "90° — петля на боковую. 180° — на глухое фронта."
+        : "К стене, если петельная кромка у стены. 180° стекло–стекло, если рядом глухое."
+    return (
+      <div className="space-y-3">
+        <Field label="Петли на двери">
+          <Toggle value={swing.hinge_edge} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(hinge_edge) => onChange(setHingeSide(sketch, hinge_edge as Side))} />
+        </Field>
+        <p className="text-sm text-[#3f3a34]">Сейчас {swing.angle}°. {note} Ручка на противоположном краю, внутри стекла.</p>
+        <Field label="Открывание">
+          <Toggle value={swing.direction} options={[["out", "Наружу"], ["in", "Внутрь"]]} onChange={(direction) => {
+            const panels = sketch.front.panels.map((panel) => panel.kind === "door" && panel.swing ? { ...panel, swing: { ...panel.swing, direction: direction as "out" | "in" } } : panel)
+            onChange({ ...sketch, front: { ...sketch.front, panels } })
+          }} />
+        </Field>
+      </div>
+    )
+  }
   const index = sketch.front.panels.findIndex((panel) => panel.kind === "door")
   const door = sketch.front.panels[index]
   if (!door?.swing) return <p className="text-sm">Сначала отметьте дверь.</p>
@@ -357,7 +457,7 @@ function HardwareStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChang
       <Field label="Цвет фурнитуры">
         <Toggle value={sketch.hardware.color} options={hardwareColors.map((item) => [item.id, item.label])} onChange={(color) => onChange({ ...sketch, hardware: { color } })} />
       </Field>
-      {sketch.layout === "L" && (
+      {(sketch.layout === "L" || sketch.layout === "niche" || sketch.layout === "U" || sketch.layout === "trapezoid") && (
         <Field label={manual ? `Число петель: ${sketch.hinges_count}. Авто сейчас ${auto}` : `Число петель: авто ${auto}`}>
           <div className="flex flex-wrap items-center gap-2">
             <Input className="h-10 w-24" inputMode="numeric" value={manual ? sketch.hinges_count : auto} onFocus={(event) => { onEditing(true); event.currentTarget.select() }} onBlur={() => onEditing(false)} onChange={(event) => {
@@ -373,14 +473,12 @@ function HardwareStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChang
         <Field label="Штанга">
           <Toggle
             value={sketch.bar?.mode ?? "none"}
-            options={sketch.layout === "walkin"
-              ? [["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"]]
-              : [["along_180", "Труба по периметру"], ["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"], ["stabilizer", "Стабилизатор"], ["none", "Нет"]]}
+            options={barOptions(sketch)}
             onChange={(mode) => onChange({ ...sketch, bar: { ...sketch.bar, mode: mode as BarMode, wall_distance: sketch.bar?.wall_distance } })}
           />
         </Field>
       )}
-      {(sketch.layout === "L" || sketch.layout === "corner_slide") && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45") && (
+      {(sketch.layout === "L" || sketch.layout === "corner_slide" || sketch.layout === "niche") && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45") && (
         <MmField label="Вылет до стены, мм" value={sketch.bar?.wall_distance ?? 400} onEditing={onEditing} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
       )}
       {sketch.layout === "slide_line" && sketch.slide && (
@@ -462,6 +560,47 @@ function GlassStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sket
       </Field>
     </div>
   )
+}
+
+function FormIcon({ id }: { id: Layout }) {
+  const stroke = "#1e4f5f"
+  const common = { fill: "none", stroke, strokeWidth: 1.4 }
+  return (
+    <svg viewBox="0 0 36 28" className="mt-0.5 h-8 w-10 shrink-0" aria-hidden="true">
+      {id === "niche" && <path {...common} d="M4 4v20M8 6v16h12v-16M32 4v20" />}
+      {id === "L" && <path {...common} d="M6 4v20h16M6 6h8v14" />}
+      {id === "U" && <path {...common} d="M6 4v16h24V4M10 8v8h16V8" />}
+      {id === "trapezoid" && <path {...common} d="M4 22l8-14h12l8 14M14 22V10h8v12" />}
+      {id === "slide_line" && <path {...common} d="M4 6h28M6 10v12h10V10M16 10v12h12V10M8 16h6M20 16h6" />}
+      {id === "corner_slide" && <path {...common} d="M6 4v18h20M6 8h8v10M18 8h6v10M8 22h8" />}
+      {id === "walkin" && <path {...common} d="M8 4v20h14M8 8h10" />}
+    </svg>
+  )
+}
+
+function barOptions(sketch: Sketch): [string, string][] {
+  if (sketch.layout === "walkin") return [["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"]]
+  if (sketch.layout === "niche") {
+    const hasFixed = sketch.front.panels.some((panel) => panel.kind === "fixed")
+    return hasFixed
+      ? [["none", "Нет"], ["wall_90", "90° к задней стене"], ["wall_45", "45° к стене"], ["stabilizer", "Стабилизатор"]]
+      : [["none", "Нет"]]
+  }
+  if (sketch.layout === "U") return [["none", "Нет"], ["along_180", "Труба по периметру"], ["wall_90", "90° с каждой стороны"], ["stabilizer", "Стабилизатор"]]
+  if (sketch.layout === "trapezoid") return [["none", "Нет"], ["wall_90", "К стене от глухой"], ["stabilizer", "Стабилизатор"]]
+  return [["along_180", "Труба по периметру"], ["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"], ["stabilizer", "Стабилизатор"], ["none", "Нет"]]
+}
+
+function scaleFrontLike<T extends string>(sketch: Sketch, total: number, apply: (sketch: Sketch, scheme: T) => Sketch, scheme: T): Sketch {
+  const seeded = apply(sketch, scheme)
+  const current = frontTotal(seeded)
+  if (!(total > 0) || current <= 0) return seeded
+  const factor = total / current
+  const widths = seeded.front.panels.map((panel) => Math.max(panel.kind === "door" ? 200 : 1, Math.round(panel.width * factor)))
+  const drift = total - widths.reduce((sum, width) => sum + width, 0)
+  const doorAt = seeded.front.panels.findIndex((panel) => panel.kind === "door")
+  if (doorAt >= 0) widths[doorAt] = Math.max(200, widths[doorAt] + drift)
+  return { ...seeded, front: { ...seeded.front, panels: seeded.front.panels.map((panel, index) => ({ ...panel, width: widths[index] })) } }
 }
 
 function applyLayout(prev: Sketch, layout: Layout): Sketch {

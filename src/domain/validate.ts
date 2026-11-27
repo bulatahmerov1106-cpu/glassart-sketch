@@ -77,6 +77,30 @@ export function validate(sketch: Sketch): Issue[] {
     }
   }
 
+  if (sketch.layout === "niche" || sketch.layout === "U" || sketch.layout === "trapezoid") {
+    const doors = sketch.front.panels.filter((panel) => panel.kind === "door")
+    if (doors.length !== 1) errors.push({ code: "E-CFG", message: "Нужна одна дверь." })
+    for (const panel of sketch.front.panels) {
+      if (!(panel.width > 0)) errors.push({ code: "E-POS", message: "Ширина створки не может быть 0." })
+      if (panel.kind === "door" && panel.width < 200) errors.push({ code: "E-POS", message: "Ширина двери не может быть 0. Оставьте двери не меньше 200 мм." })
+    }
+    if (sketch.layout === "U") {
+      pos("Глубина слева", sketch.return?.panels[0]?.width)
+      pos("Глубина справа", sketch.right?.panels[0]?.width)
+      if (sketch.bar?.mode === "wall_45") errors.push({ code: "E-CFG", message: "У П-образной штанга 45° не ставится." })
+    }
+    if (sketch.layout === "trapezoid") {
+      pos("Вдоль левой стены", sketch.trapezoid?.leftAlong)
+      pos("Вдоль правой стены", sketch.trapezoid?.rightAlong)
+    }
+    if (sketch.layout === "niche" && sketch.bar?.mode === "along_180") {
+      errors.push({ code: "E-CFG", message: "У прямой в нише труба по периметру не ставится." })
+    }
+    if (sketch.layout === "niche" && sketch.bar?.mode && sketch.bar.mode !== "none" && !sketch.front.panels.some((panel) => panel.kind === "fixed")) {
+      errors.push({ code: "E-CFG", message: "На дверь ничего не крепится. Добавьте глухое, чтобы поставить штангу." })
+    }
+  }
+
   if (sketch.layout === "corner_slide") {
     const front = sketch.front.panels[0]
     const side = sketch.return?.panels[0]
@@ -89,7 +113,7 @@ export function validate(sketch: Sketch): Issue[] {
     }
   }
 
-  if (!["L", "slide_line", "walkin", "corner_slide"].includes(sketch.layout)) {
+  if (!["L", "slide_line", "walkin", "corner_slide", "niche", "U", "trapezoid"].includes(sketch.layout)) {
     errors.push({ code: "E-CFG", message: "Неизвестный тип ограждения." })
   }
   const mode = sketch.bar?.mode

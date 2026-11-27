@@ -18,6 +18,20 @@ export function glassChoices(sketch: Sketch): GlassChoice[] {
       { id: "fixed", label: `Глухая ${fixed}`, kind: "fixed" },
     ]
   }
+  if (sketch.layout === "U" || sketch.layout === "trapezoid") {
+    const front = sketch.front.panels.map((panel, index) => ({
+      id: `front-${index}`,
+      label: `${panel.kind === "door" ? "Дверь" : "Глухая"} ${panel.width}`,
+      kind: panel.kind === "door" ? "door" as const : "fixed" as const,
+    }))
+    const left = sketch.layout === "U" ? sketch.return?.panels[0]?.width : sketch.trapezoid?.leftAlong
+    const right = sketch.layout === "U" ? sketch.right?.panels[0]?.width : sketch.trapezoid?.rightAlong
+    return [
+      ...front,
+      { id: "return-0", label: `Глухая ${left ?? 0}, слева`, kind: "fixed" },
+      { id: "right-0", label: `Глухая ${right ?? 0}, справа`, kind: "fixed" },
+    ]
+  }
   if (sketch.layout === "corner_slide") {
     const front = cornerSideGlass(sketch.front.panels[0]?.width ?? 0)
     const side = cornerSideGlass(sketch.return?.panels[0]?.width ?? 0)

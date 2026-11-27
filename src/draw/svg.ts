@@ -12,7 +12,7 @@ const SIN = Math.sin(RAD)
 export function renderSheet(sketch: Sketch): string {
   const model = resolve(sketch)
   const rawPts = collect(model)
-  const projected = rawPts.map((p) => raw(p, model.depthSign))
+  const projected = rawPts.map((item) => raw(item.p, item.sign))
   const minX = Math.min(...projected.map((p) => p.x))
   const maxX = Math.max(...projected.map((p) => p.x))
   const minY = Math.min(...projected.map((p) => p.y))
@@ -29,14 +29,21 @@ export function renderSheet(sketch: Sketch): string {
     const p = P(v)
     return { x: p.x, y: sheet.heightMm - p.y }
   }
+  const svgR = (v: V3): P2 => {
+    const q = raw(v, 1)
+    return { x: ox + q.x * scale, y: sheet.heightMm - (oy + q.y * scale) }
+  }
+  const at = (v: V3, wing?: "right") => (wing === "right" ? svgR(v) : svgP(v))
 
   const metal = metalOf(sketch)
   const glass = glassOf(sketch)
   const parts: string[] = []
   parts.push(frame())
   parts.push(header(sketch))
+  if (sketch.layout === "trapezoid") parts.push(planView(sketch))
 
   for (const wall of model.walls) parts.push(hatch(wall.map(svgP)))
+  for (const wall of model.rightWalls ?? []) parts.push(hatch(wall.map(svgR)))
   if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b), metal.fill, metal.stroke))
   for (const band of trackBands(model)) {
     const face = [band.near.a, band.near.b, band.far.b, band.far.a].map(svgP)
@@ -51,11 +58,13 @@ export function renderSheet(sketch: Sketch): string {
   }
 
   const returns = model.panes.filter((p) => p.role === "return" && p.kind !== "sliding")
+  const rights = model.panes.filter((p) => p.role === "right" && p.kind !== "sliding")
   const fronts = model.panes.filter((p) => p.role === "front" && p.kind !== "sliding")
   model.panes.forEach((pane, index) => {
     if (pane.kind === "sliding") parts.push(paneFaces(pane, model, svgP, pane.role === "return", index, glass))
   })
   for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true, model.panes.indexOf(pane), glass))
+  for (const pane of rights) parts.push(paneFaces(pane, model, svgR, true, model.panes.indexOf(pane), glass, 1))
   for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false, model.panes.indexOf(pane), glass))
   for (const edge of hiddenDoorEdges(model)) {
     const a = svgP(edge.a)
@@ -147,8 +156,8 @@ export function renderSheet(sketch: Sketch): string {
   }
 
   for (const bar of model.bars) {
-    const a = svgP(bar.a)
-    const b = svgP(bar.b)
+    const a = at(bar.a, bar.wing)
+    const b = at(bar.b, bar.wing)
     parts.push(
       `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${style.barStroke + 0.5}" stroke-linecap="butt"/>`,
     )
@@ -157,7 +166,7 @@ export function renderSheet(sketch: Sketch): string {
     )
   }
   for (const fit of model.fittings) {
-    const p = svgP(fit.at)
+    const p = at(fit.at, fit.wing)
     parts.push(
       `<rect data-part="fitting" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - fit.size / 2)}" y="${n(p.y - fit.size / 2)}" width="${fit.size}" height="${fit.size}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`,
     )
@@ -186,20 +195,24 @@ export function renderSheet(sketch: Sketch): string {
         continue
       }
     }
-    const avoid = [...(dim.avoidHinges ? model.hinges.map(svgP) : []), ...(dim.avoid ?? []).map(svgP)]
-    parts.push(dimension(svgP(dim.a), svgP(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts, dim.clearRadius, dim.knobAt ? svgP(dim.knobAt) : undefined, dim.shelf, dim.beside))
+    const project = dim.wing === "right" ? svgR : svgP
+    const avoid = [...(dim.avoidHinges ? model.hinges.map(project) : []), ...(dim.avoid ?? []).map(project)]
+    parts.push(dimension(project(dim.a), project(dim.b), dim.text, dim.offset, dim.along ?? 0.5, avoid, parts, dim.clearRadius, dim.knobAt ? project(dim.knobAt) : undefined, dim.shelf, dim.beside))
   }
   for (const fit of model.fittings) {
     if (!fit.label) continue
-    const anchor = svgP(fit.at)
+    const anchor = at(fit.at, fit.wing)
     const placed = nudgeLabel(anchor, fit.label, 6.8, parts, { x: anchor.x, y: anchor.y + 12 })
     parts.push(text(placed.x, placed.y, fit.label, 6.8, style.barDark))
   }
   for (const [index, pane] of model.panes.entries()) {
-    const p = svgP(pane.labelAt)
+    const p = pane.role === "right" ? svgR(pane.labelAt) : svgP(pane.labelAt)
     const id = paneId(pane, index)
+    const paperSpan = pane.role === "front" ? pane.width * scale : 999
     const vertical =
       pane.role === "return" ||
+      pane.role === "right" ||
+      paperSpan < pane.label.length * 1.8 ||
       (Boolean(model.track) && pane.kind === "fixed" && pane.role === "front") ||
       (Boolean(model.returnTrack) && pane.kind === "sliding")
     const turn = vertical ? `transform="rotate(-90 ${n(p.x)} ${n(p.y)})" data-rotate="-90"` : ""
@@ -247,20 +260,82 @@ function raw(p: V3, depthSign: -1 | 1): P2 {
   }
 }
 
-function collect(model: Model): V3[] {
-  const pts: V3[] = []
-  for (const wall of model.walls) pts.push(...wall)
+function collect(model: Model): { p: V3; sign: -1 | 1 }[] {
+  const base = model.depthSign
+  const pts: { p: V3; sign: -1 | 1 }[] = []
+  const push = (p: V3, sign: -1 | 1 = base) => pts.push({ p, sign })
+  for (const wall of model.walls) for (const p of wall) push(p)
+  for (const wall of model.rightWalls ?? []) for (const p of wall) push(p, 1)
   for (const pane of model.panes) {
-    pts.push(pane.a, pane.b, { ...pane.a, z: model.height }, { ...pane.b, z: model.height })
+    const sign: -1 | 1 = pane.role === "right" ? 1 : base
+    push(pane.a, sign)
+    push(pane.b, sign)
+    push({ ...pane.a, z: model.height }, sign)
+    push({ ...pane.b, z: model.height }, sign)
   }
-  for (const bar of model.bars) pts.push(bar.a, bar.b)
-  for (const fit of model.fittings) pts.push(fit.at)
-  if (model.track) pts.push(model.track.a, model.track.b)
-  if (model.trackNear) pts.push(model.trackNear.a, model.trackNear.b)
-  if (model.returnTrack) pts.push(model.returnTrack.a, model.returnTrack.b)
-  if (model.returnTrackNear) pts.push(model.returnTrackNear.a, model.returnTrackNear.b)
-  for (const roller of model.rollers) pts.push(roller)
+  for (const bar of model.bars) {
+    const sign: -1 | 1 = bar.wing === "right" ? 1 : base
+    push(bar.a, sign)
+    push(bar.b, sign)
+  }
+  for (const fit of model.fittings) push(fit.at, fit.wing === "right" ? 1 : base)
+  for (const dim of model.dims) {
+    const sign: -1 | 1 = dim.wing === "right" ? 1 : base
+    push(dim.a, sign)
+    push(dim.b, sign)
+  }
+  if (model.track) {
+    push(model.track.a)
+    push(model.track.b)
+  }
+  if (model.trackNear) {
+    push(model.trackNear.a)
+    push(model.trackNear.b)
+  }
+  if (model.returnTrack) {
+    push(model.returnTrack.a)
+    push(model.returnTrack.b)
+  }
+  if (model.returnTrackNear) {
+    push(model.returnTrackNear.a)
+    push(model.returnTrackNear.b)
+  }
+  for (const roller of model.rollers) push(roller)
   return pts
+}
+
+function planView(sketch: Sketch): string {
+  const left = sketch.trapezoid?.leftAlong ?? 0
+  const right = sketch.trapezoid?.rightAlong ?? left
+  const front = sketch.front.panels.reduce((sum, panel) => sum + panel.width, 0)
+  const c = Math.cos(Math.PI / 4)
+  const world = [
+    { x: -left * c, y: left * c },
+    { x: 0, y: 0 },
+    { x: front, y: 0 },
+    { x: front + right * c, y: right * c },
+  ]
+  const minX = Math.min(...world.map((p) => p.x))
+  const maxX = Math.max(...world.map((p) => p.x))
+  const minY = Math.min(...world.map((p) => p.y))
+  const maxY = Math.max(...world.map((p) => p.y))
+  const box = { x: 118, y: 252, w: 78, h: 30 }
+  const scale = Math.min(box.w / Math.max(maxX - minX, 1), box.h / Math.max(maxY - minY, 1))
+  const ox = box.x + (box.w - (maxX - minX) * scale) / 2 - minX * scale
+  const oy = box.y + box.h - (0 - minY) * scale
+  const map = (p: { x: number; y: number }) => ({ x: ox + p.x * scale, y: oy - p.y * scale })
+  const paper = world.map(map)
+  const points = paper.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")
+  const leftDepth = Math.round(left * c)
+  const rightDepth = Math.round(right * c)
+  return `<g data-part="plan">
+    ${text(box.x + box.w / 2, box.y - 3.2, "план", 7, style.muted, `data-role="header"`)}
+    <polyline data-part="plan" fill="none" stroke="${style.edge}" stroke-width="0.55" points="${points}"/>
+    ${text(paper[0].x - 1, paper[0].y - 2.2, `глубина ${leftDepth}`, 6.2, style.muted, `data-role="header"`)}
+    ${text(paper[3].x + 1, paper[3].y - 2.2, `глубина ${rightDepth}`, 6.2, style.muted, `data-role="header"`)}
+    ${text(paper[1].x + 4, paper[1].y + 3.4, "135°", 6.4, style.accent2, `data-role="header"`)}
+    ${text(paper[2].x - 8, paper[2].y + 3.4, "135°", 6.4, style.accent2, `data-role="header"`)}
+  </g>`
 }
 
 function frame(): string {
@@ -274,7 +349,10 @@ function header(sketch: Sketch): string {
   let title = "Glass Art   ·   Душевая перегородка"
   if (sketch.layout === "L") title += ` Г-образная 90°   ·   ${front}×${depth}×${sketch.height}`
   else if (sketch.layout === "walkin") title += ` Walk-in   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.height}`
-  else if (sketch.layout === "corner_slide") title += ` Угловая раздвижная   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.return?.panels[0]?.width ?? 0}×${sketch.height}`
+  else if (sketch.layout === "corner_slide") title += ` Раздвижная Г-образная   ·   ${sketch.front.panels[0]?.width ?? 0}×${sketch.return?.panels[0]?.width ?? 0}×${sketch.height}`
+  else if (sketch.layout === "niche") title += ` Прямая распашная   ·   ${front}×${sketch.height}`
+  else if (sketch.layout === "U") title += ` П-образная   ·   ${front}×${depth ?? 0}×${sketch.right?.panels[0]?.width ?? depth ?? 0}×${sketch.height}`
+  else if (sketch.layout === "trapezoid") title += ` Трапеция   ·   ${sketch.trapezoid?.leftAlong ?? 0}×${sketch.trapezoid?.rightAlong ?? 0}×${front}×${sketch.height}`
   else title += ` Раздвижная в линию   ·   ${slidingOverall(sketch) ?? 0}×${sketch.height}`
   const sub = `Фронтальная косоугольная (кабинетная) проекция   ·   сокращение глубины 1:2   ·   размеры по стеклу, мм   ·   принято: стекло ${sketch.glass.thickness} мм`
   return `${text(sheet.widthMm / 2, 13.2, title, style.titlePt, style.frameColor, `font-weight="700" data-role="header"`)}
@@ -286,7 +364,7 @@ function header(sketch: Sketch): string {
 function hiddenDoorEdges(model: Model): { a: V3; b: V3 }[] {
   const edges: { a: V3; b: V3 }[] = []
   const height = model.height
-  const fixedOf = (role: "front" | "return") => model.panes.filter((pane) => pane.kind === "fixed" && pane.role === role)
+  const fixedOf = (role: "front" | "return" | "right") => model.panes.filter((pane) => pane.kind === "fixed" && pane.role === role)
   for (const door of model.panes.filter((pane) => pane.kind === "sliding")) {
     for (const fixed of fixedOf(door.role)) {
       if (door.role === "front") {
@@ -315,7 +393,7 @@ function paneId(pane: Model["panes"][number], index: number): string {
   return `${pane.role}-${pane.kind}-${index}`
 }
 
-function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean, index: number, tone: GlassTone): string {
+function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean, index: number, tone: GlassTone, depthSign: -1 | 1 = model.depthSign): string {
   const h = model.height
   const t = style.thicknessVisualMm
   const face = [pane.a, pane.b, { ...pane.b, z: h }, { ...pane.a, z: h }].map(svgP)
@@ -325,7 +403,7 @@ function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => 
   const bits = [poly(face, fill, style.edge, stroke, `data-part="glass" data-kind="${pane.kind}" data-pane="${paneId(pane, index)}" data-id="${pane.id}"${through}`)]
   if (tone.frosted) bits.push(poly(face, "url(#frost)", "none", 0, `data-part="frost"`))
   if (isReturn) {
-    const sign = model.depthSign
+    const sign = depthSign
     const far = pane.b
     const edge = [
       far,
@@ -995,7 +1073,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<line\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? "line"
-    if (part === "header-rule") continue
+    if (part === "header-rule" || part === "plan") continue
     if (segmentHitsBox(attrNum(attrs, "x1"), attrNum(attrs, "y1"), attrNum(attrs, "x2"), attrNum(attrs, "y2"), area)) {
       hits.push(part === "dim-line" || part === "dim-ext" ? "размерная линия" : part === "handle" ? "ручка" : "линия")
     }
@@ -1003,7 +1081,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<(?:polyline|polygon)\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
-    if (part === "wall" || part === "track-face" || part === "frost" || part === "finish-edge") continue
+    if (part === "wall" || part === "track-face" || part === "frost" || part === "finish-edge" || part === "plan") continue
     const points = pointList(/points="([^"]+)"/.exec(attrs)?.[1] ?? "")
     const closed = part === "arrow" && points.length > 2 ? [...points, points[0]] : points
     for (let i = 1; i < closed.length; i++) {

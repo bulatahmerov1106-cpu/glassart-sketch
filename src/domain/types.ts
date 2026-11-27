@@ -1,4 +1,4 @@
-export type Layout = "L" | "slide_line" | "walkin" | "corner_slide"
+export type Layout = "L" | "slide_line" | "walkin" | "corner_slide" | "niche" | "U" | "trapezoid"
 export type PanelKind = "door" | "fixed"
 export type HingesCount = "auto" | number
 export type BarMode = "none" | "wall_90" | "wall_45" | "along_180" | "stabilizer"
@@ -22,7 +22,7 @@ export type Side = "left" | "right"
 export type Panel = {
   kind: PanelKind
   width: number
-  swing?: { hinge_edge: Side; direction: "out" | "in"; angle: 90 | 180 }
+  swing?: { hinge_edge: Side; direction: "out" | "in"; angle: 90 | 135 | 180 }
 }
 
 /** Входной JSON ТЗ v1.3. Ширину стекла раздвижной створки не передают. */
@@ -43,6 +43,15 @@ export type Sketch = {
   return?: {
     panels: Panel[]
     wall_far?: boolean
+  }
+  /** Правый бок П-образной. */
+  right?: {
+    panels: Panel[]
+  }
+  /** Трапеция: длины вдоль стен. Глубины боковых считаются из угла 135°. */
+  trapezoid?: {
+    leftAlong: number
+    rightAlong: number
   }
   corner?: {
     bottom_u_profile?: boolean

@@ -6,13 +6,21 @@ import {
   exampleCorner900,
   exampleL970,
   exampleLMirror,
+  exampleNicheCenter,
+  exampleNicheSide,
   exampleSlideDoorLeft,
   exampleSlideSide,
+  exampleTrapFull,
+  exampleTrapSplit,
+  exampleUCenter,
+  exampleULeft,
   exampleWalk,
   examples,
 } from "./domain/examples"
 import { autoHingeCount } from "./domain/hinges"
 import { applyDoorScheme, setFrontFixed } from "./domain/l-scheme"
+import { applyNicheScheme, applyUScheme, scaleNiche } from "./domain/schemes"
+import { sideDepth } from "./domain/resolve-forms"
 import { parseMillimetres } from "./domain/millimetres"
 import { parseSketch } from "./domain/parse"
 import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
@@ -812,6 +820,74 @@ test("цвет фурнитуры и вид стекла видны на лис�
   assert.match(svg, /id="frost"/)
   assert.match(svg, /data-part="track-face"[^>]*#3E6278|fill="#3E6278"/)
 })
+
+test("новые формы: составы валидны, ширины пересчитываются, нулевой створки нет", () => {
+  for (const sketch of [exampleNicheSide, exampleNicheCenter, exampleUCenter, exampleULeft, exampleTrapFull, exampleTrapSplit, exampleCorner900]) {
+    assert.equal(validate(sketch).length, 0, sketch.layout)
+    assert.ok(sketch.front.panels.every((panel) => panel.width > 0))
+  }
+  const grown = scaleNiche(exampleNicheSide, 1400)
+  assert.equal(grown.front.panels.reduce((sum, panel) => sum + panel.width, 0), 1400)
+  assert.ok(grown.front.panels.find((panel) => panel.kind === "door")!.width >= 200)
+  const onlyDoor = applyNicheScheme(exampleNicheSide, "door")
+  assert.equal(onlyDoor.front.panels.length, 1)
+  assert.equal(onlyDoor.bar?.mode, "none")
+  assert.equal(validate(onlyDoor).length, 0)
+  const zero = structuredClone(exampleUCenter)
+  zero.front.panels[1].width = 0
+  assert.ok(validate(zero).some((issue) => issue.message.includes("0")))
+  const centered = applyUScheme(exampleULeft, "center")
+  assert.equal(centered.front.panels.filter((panel) => panel.kind === "fixed").length, 2)
+  assert.ok(centered.front.panels.every((panel) => panel.width > 0))
+})
+
+test("новые формы: петли по правилу, на дверь ничего не крепится, трапеция 135°", () => {
+  const side = resolve(exampleNicheSide)
+  assert.equal(side.hinges.length, autoHingeCount(600, 2000))
+  assert.ok(side.hinges.every((hinge) => hinge.x === 0))
+  const wide = structuredClone(exampleNicheSide)
+  wide.front.panels[0].width = 700
+  wide.front.panels[1].width = 300
+  assert.equal(resolve(wide).hinges.length, 3)
+  const center = resolve(exampleNicheCenter)
+  assert.equal(center.hinges.length, 2)
+  assert.ok(center.hinges.every((hinge) => Math.abs(hinge.x - 300) < 1))
+  for (const sketch of [exampleNicheSide, exampleNicheCenter, exampleUCenter, exampleULeft, exampleTrapFull]) {
+    const model = resolve(sketch)
+    const doors = model.panes.filter((pane) => pane.kind === "door")
+    for (const fit of model.fittings) {
+      assert.equal(insideDoor(fit.at, doors), false, sketch.layout)
+    }
+    for (const bar of model.bars) {
+      assert.equal(insideDoor(bar.a, doors), false)
+      assert.equal(insideDoor(bar.b, doors), false)
+    }
+  }
+  const trap = resolve(exampleTrapFull)
+  const left = trap.panes.find((pane) => pane.role === "return")!
+  const front = trap.panes.find((pane) => pane.kind === "door")!
+  const doorDir = { x: front.b.x - front.a.x, y: 0 }
+  const sideDir = { x: left.b.x - left.a.x, y: left.b.y - left.a.y }
+  const dot = doorDir.x * sideDir.x + doorDir.y * sideDir.y
+  const cos = dot / (Math.hypot(doorDir.x, doorDir.y) * Math.hypot(sideDir.x, sideDir.y))
+  assert.ok(Math.abs(cos - -Math.SQRT1_2) < 1e-6)
+  assert.equal(Math.round(sideDepth(800)), Math.round(800 / Math.SQRT2))
+  const sheet = renderSheet(exampleTrapSplit)
+  assert.match(sheet, /план/)
+  assert.match(sheet, /135°/)
+  assert.match(renderSheet(exampleUCenter), /П-образная\s+·\s+1200×900×900×2000/)
+  assert.match(renderSheet(exampleCorner900), /Раздвижная Г-образная\s+·\s+900×900×2000/)
+})
+
+function insideDoor(point: { x: number; y: number; z: number }, doors: { a: { x: number; y: number }; b: { x: number; y: number }; role: string }[]): boolean {
+  return doors.some((door) => {
+    const axis = door.role === "front" ? "x" : "y"
+    const cross = door.role === "front" ? "y" : "x"
+    const lo = Math.min(door.a[axis], door.b[axis])
+    const hi = Math.max(door.a[axis], door.b[axis])
+    return point[axis] > lo + 1 && point[axis] < hi - 1 && Math.abs(point[cross] - door.a[cross]) < 2
+  })
+}
 
 function texts(svg: string): string[] {
   return [...svg.matchAll(/>([^<]+)</g)].map((match) => match[1].trim()).filter(Boolean)

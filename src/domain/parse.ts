@@ -24,8 +24,9 @@ export function parseSketch(raw: unknown): { sketch: Sketch | null; errors: stri
     return { sketch: null, errors: ["JSON должен быть объектом с полем layout."] }
   }
   const incoming = raw as Partial<Sketch>
-  if (incoming.layout !== "L" && incoming.layout !== "slide_line" && incoming.layout !== "walkin" && incoming.layout !== "corner_slide") {
-    return { sketch: null, errors: ["Поле layout: L, slide_line, walkin или corner_slide."] }
+  const layouts = ["L", "slide_line", "walkin", "corner_slide", "niche", "U", "trapezoid"]
+  if (!layouts.includes(String(incoming.layout))) {
+    return { sketch: null, errors: ["Поле layout: L, slide_line, walkin, corner_slide, niche, U или trapezoid."] }
   }
   const base = examples.find((item) => item.sketch.layout === incoming.layout)?.sketch ?? defaultSketch()
   const sketch: Sketch = {
@@ -39,7 +40,9 @@ export function parseSketch(raw: unknown): { sketch: Sketch | null; errors: stri
       ...incoming.front,
       panels: incoming.front?.panels ?? base.front.panels,
     },
-    return: incoming.return ?? (incoming.layout === "L" || incoming.layout === "corner_slide" ? base.return : undefined),
+    return: incoming.return ?? (incoming.layout === "L" || incoming.layout === "corner_slide" || incoming.layout === "U" ? base.return : undefined),
+    right: incoming.layout === "U" ? { panels: incoming.right?.panels ?? base.right?.panels ?? [] } : undefined,
+    trapezoid: incoming.layout === "trapezoid" ? { leftAlong: incoming.trapezoid?.leftAlong ?? base.trapezoid?.leftAlong ?? 800, rightAlong: incoming.trapezoid?.rightAlong ?? base.trapezoid?.rightAlong ?? 800 } : undefined,
     corner: incoming.layout === "corner_slide" ? { ...base.corner, ...incoming.corner } : undefined,
     slide: incoming.layout === "slide_line" ? { ...base.slide!, ...incoming.slide } : undefined,
     handles: migrateHandleList(incoming, base),

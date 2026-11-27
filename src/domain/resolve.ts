@@ -1,4 +1,5 @@
 import { cornerHandle, cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, slideHandle, style } from "@/config"
+import { nichePartial, trapezoidPartial, uPartial } from "@/domain/resolve-forms"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
 import type { HandleSpec, Panel, Sketch, Side } from "@/domain/types"
 
@@ -7,7 +8,7 @@ export type V3 = { x: number; y: number; z: number }
 export type Pane = {
   id: string
   kind: "door" | "fixed" | "sliding"
-  role: "front" | "return"
+  role: "front" | "return" | "right"
   /** Углы лицевой грани: низ-лево, низ-право, верх-право, верх-лево в осях x/y. */
   a: V3
   b: V3
@@ -16,7 +17,7 @@ export type Pane = {
   labelAt: V3
 }
 
-export type Seg = { a: V3; b: V3 }
+export type Seg = { a: V3; b: V3; wing?: "right" }
 
 export type Model = {
   /** −1: глубина влево-вверх, +1: вправо-вверх. */
@@ -24,6 +25,8 @@ export type Model = {
   height: number
   panes: Pane[]
   walls: V3[][]
+  /** Стены правого крыла: проекция в противоположную сторону. */
+  rightWalls?: V3[][]
   profile: Seg | null
   joint: Seg | null
   hinges: V3[]
@@ -37,7 +40,6 @@ export type Model = {
   slideArrows: Seg[]
   bars: Seg[]
   /** Квадраты в мм бумаги. */
-  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side" }[]
   cornerJoint: V3 | null
   /** Задняя кромка трека: по ней стоят ролики. */
   track: Seg | null
@@ -51,7 +53,8 @@ export type Model = {
   returnUProfile: Seg | null
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
-  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3; shelf?: boolean; beside?: "down" }[]
+  dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3; shelf?: boolean; beside?: "down"; wing?: "right" }[]
+  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right" }[]
   extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string }[]
   towel: Seg | null
   mark449: V3 | null
@@ -63,6 +66,9 @@ export function resolve(sketch: Sketch): Model {
   if (sketch.layout === "L") return resolveL(sketch)
   if (sketch.layout === "walkin") return resolveWalk(sketch)
   if (sketch.layout === "corner_slide") return resolveCorner(sketch)
+  if (sketch.layout === "niche") return overlayHandles(sketch, emptyRest(nichePartial(sketch)))
+  if (sketch.layout === "U") return overlayHandles(sketch, emptyRest(uPartial(sketch)))
+  if (sketch.layout === "trapezoid") return overlayHandles(sketch, emptyRest(trapezoidPartial(sketch)))
   return resolveSlide(sketch)
 }
 
@@ -732,7 +738,7 @@ function resolveCorner(sketch: Sketch): Model {
     returnUProfile,
     slideArrows: arrows,
     bars: support.bars,
-    fittings: support.fittings,
+    fittings: [...support.fittings, { at: z0(rail.y, rail.y, rail.bottom), size: 3.1 }],
     cornerJoint: support.cornerJoint,
     handle: listed?.handle ?? hardware.handle,
     grips: listed?.grips ?? hardware.grips,
@@ -805,6 +811,13 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
   return { bars: [], fittings: [], cornerJoint: null, wall: null, label: null }
 }
 
+function overlayHandles(sketch: Sketch, model: Model): Model {
+  if (!sketch.handles) return model
+  const extra = [...model.extraLabels]
+  const placed = applyHandleList(sketch, model.panes, model.dims, extra)
+  return { ...model, handle: placed.handle, grips: placed.grips, extraLabels: extra }
+}
+
 function applyHandleList(
   sketch: Sketch,
   panes: Pane[],
@@ -857,7 +870,7 @@ function placeSpec(sketch: Sketch, spec: HandleSpec, pane: Pane, panes: Pane[]):
   into: 1 | -1
   axis: "x" | "y"
 } {
-  const axis: "x" | "y" = pane.role === "return" ? "y" : "x"
+  const axis: "x" | "y" = pane.role === "front" ? "x" : "y"
   const swing = pane.kind === "door"
   const orient = spec.type
   const length = spec.length ?? handleLimits.defaultLength
