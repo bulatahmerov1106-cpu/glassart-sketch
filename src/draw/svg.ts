@@ -1,4 +1,5 @@
 import { projection, scaleSeries, sheet, style } from "@/config"
+import { glassOf, metalOf, type GlassTone, type Metal } from "@/domain/finish"
 import { resolve, slidingOverall, type Model, type V3 } from "@/domain/resolve"
 import type { Sketch } from "@/domain/types"
 
@@ -29,31 +30,33 @@ export function renderSheet(sketch: Sketch): string {
     return { x: p.x, y: sheet.heightMm - p.y }
   }
 
+  const metal = metalOf(sketch)
+  const glass = glassOf(sketch)
   const parts: string[] = []
   parts.push(frame())
   parts.push(header(sketch))
 
   for (const wall of model.walls) parts.push(hatch(wall.map(svgP)))
-  if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b)))
+  if (model.profile) parts.push(profileStrip(svgP(model.profile.a), svgP(model.profile.b), metal.fill, metal.stroke))
   for (const band of trackBands(model)) {
     const face = [band.near.a, band.near.b, band.far.b, band.far.a].map(svgP)
-    parts.push(poly(face, "#D5DEE6", "#8A9AAA", 0.28, `data-part="track-face" fill-opacity="0.95"`))
+    parts.push(poly(face, metal.track, metal.stroke, 0.35, `data-part="track-face" fill-opacity="1"`))
     const bottomA = svgP(band.far.a)
     const bottomB = svgP(band.far.b)
-    parts.push(`<line data-part="track" x1="${n(bottomA.x)}" y1="${n(bottomA.y)}" x2="${n(bottomB.x)}" y2="${n(bottomB.y)}" stroke="#8A9AAA" stroke-width="0.35"/>`)
+    parts.push(`<line data-part="track" x1="${n(bottomA.x)}" y1="${n(bottomA.y)}" x2="${n(bottomB.x)}" y2="${n(bottomB.y)}" stroke="${metal.stroke}" stroke-width="0.55"/>`)
   }
   for (const roller of model.rollers) {
     const p = svgP(roller)
-    parts.push(`<circle data-part="roller" cx="${n(p.x)}" cy="${n(p.y)}" r="1.7" fill="#8A9AAA" fill-opacity="0.95" stroke="#6A7A88" stroke-width="0.2"/>`)
+    parts.push(`<circle data-part="roller" cx="${n(p.x)}" cy="${n(p.y)}" r="1.7" fill="${metal.fill}" fill-opacity="1" stroke="${metal.stroke}" stroke-width="0.28"/>`)
   }
 
   const returns = model.panes.filter((p) => p.role === "return" && p.kind !== "sliding")
   const fronts = model.panes.filter((p) => p.role === "front" && p.kind !== "sliding")
   model.panes.forEach((pane, index) => {
-    if (pane.kind === "sliding") parts.push(paneFaces(pane, model, svgP, pane.role === "return", index))
+    if (pane.kind === "sliding") parts.push(paneFaces(pane, model, svgP, pane.role === "return", index, glass))
   })
-  for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true, model.panes.indexOf(pane)))
-  for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false, model.panes.indexOf(pane)))
+  for (const pane of returns) parts.push(paneFaces(pane, model, svgP, true, model.panes.indexOf(pane), glass))
+  for (const pane of fronts) parts.push(paneFaces(pane, model, svgP, false, model.panes.indexOf(pane), glass))
   for (const edge of hiddenDoorEdges(model)) {
     const a = svgP(edge.a)
     const b = svgP(edge.b)
@@ -64,8 +67,8 @@ export function renderSheet(sketch: Sketch): string {
     const b = svgP(model.joint.b)
     parts.push(`<line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="${style.jointStroke}" data-part="joint"/>`)
   }
-  if (model.uProfile) parts.push(channel(svgP(model.uProfile.a), svgP(model.uProfile.b), "u-profile"))
-  if (model.returnUProfile) parts.push(channel(svgP(model.returnUProfile.a), svgP(model.returnUProfile.b), "u-profile"))
+  if (model.uProfile) parts.push(channel(svgP(model.uProfile.a), svgP(model.uProfile.b), "u-profile", metal.fill, metal.stroke))
+  if (model.returnUProfile) parts.push(channel(svgP(model.returnUProfile.a), svgP(model.returnUProfile.b), "u-profile", metal.fill, metal.stroke))
   for (const alt of model.altBottom) {
     const a = svgP(alt.seg.a)
     const b = svgP(alt.seg.b)
@@ -81,7 +84,7 @@ export function renderSheet(sketch: Sketch): string {
   for (const hinge of model.hinges) {
     const p = svgP(hinge)
     parts.push(
-      `<rect data-part="hinge" data-x="${n(hinge.x)}" data-y="${n(hinge.y)}" data-z="${n(hinge.z)}" x="${n(p.x - style.hingePaper.w / 2)}" y="${n(p.y - style.hingePaper.h / 2)}" width="${style.hingePaper.w}" height="${style.hingePaper.h}" fill="#3A3A3A" stroke="#1A1A1A" stroke-width="0.18"/>`,
+      `<rect data-part="hinge" data-x="${n(hinge.x)}" data-y="${n(hinge.y)}" data-z="${n(hinge.z)}" x="${n(p.x - style.hingePaper.w / 2)}" y="${n(p.y - style.hingePaper.h / 2)}" width="${style.hingePaper.w}" height="${style.hingePaper.h}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`,
     )
   }
 
@@ -100,28 +103,26 @@ export function renderSheet(sketch: Sketch): string {
         const spot = sideCircleCenter(glass, frontKnob?.p.y ?? knob.p.y, jointX)
         sideKnobPaper = spot
         sideCornerX = glass ? Math.max(...glass.map((point) => point.x)) : knob.p.x
-        parts.push(knobMark(spot.x, spot.y, id))
+        parts.push(knobMark(spot.x, spot.y, id, metal))
       } else {
         frontKnobPaper = knob.p
-        parts.push(knobMark(knob.p.x, knob.p.y, id))
+        parts.push(knobMark(knob.p.x, knob.p.y, id, metal))
       }
     }
-  }
-  if (model.towel) {
-    const a = svgP(model.towel.a)
-    const b = svgP(model.towel.b)
-    parts.push(`<line data-part="towel" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.handle}" stroke-width="1.8" stroke-linecap="round"/>`)
   }
   for (const grip of model.grips) {
     const a = svgP(grip.a)
     const b = svgP(grip.b)
-    parts.push(`<line data-part="handle" data-type="bar" data-length="${model.handle && model.handle.type !== "knob" ? model.handle.length : ""}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.handle}" stroke-width="${style.handleStroke}" stroke-linecap="butt"/>`)
+    const length = model.handle && model.handle.type !== "knob" ? model.handle.length : ""
+    parts.push(`<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${style.handleStroke + 0.45}" stroke-linecap="butt"/>`)
+    parts.push(`<line data-part="handle" data-type="bar" data-length="${length}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${style.handleStroke}" stroke-linecap="butt"/>`)
     for (const end of [grip.a, grip.b]) {
-      const glass = { ...end, y: 0 }
-      const g = svgP(glass)
+      const host = { ...end, y: 0 }
+      const g = svgP(host)
       const e = svgP(end)
-      parts.push(`<line data-part="handle" x1="${n(g.x)}" y1="${n(g.y)}" x2="${n(e.x)}" y2="${n(e.y)}" stroke="${style.handle}" stroke-width="1.15"/>`)
-      parts.push(`<circle data-part="handle" cx="${n(e.x)}" cy="${n(e.y)}" r="0.9" fill="${style.handle}"/>`)
+      parts.push(`<line data-part="finish-edge" x1="${n(g.x)}" y1="${n(g.y)}" x2="${n(e.x)}" y2="${n(e.y)}" stroke="${metal.stroke}" stroke-width="1.45"/>`)
+      parts.push(`<line data-part="handle" x1="${n(g.x)}" y1="${n(g.y)}" x2="${n(e.x)}" y2="${n(e.y)}" stroke="${metal.fill}" stroke-width="1.05"/>`)
+      parts.push(`<circle data-part="handle" cx="${n(e.x)}" cy="${n(e.y)}" r="0.9" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.18"/>`)
     }
   }
 
@@ -149,20 +150,23 @@ export function renderSheet(sketch: Sketch): string {
     const a = svgP(bar.a)
     const b = svgP(bar.b)
     parts.push(
-      `<line data-part="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`,
+      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${style.barStroke + 0.5}" stroke-linecap="butt"/>`,
+    )
+    parts.push(
+      `<line data-part="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`,
     )
   }
   for (const fit of model.fittings) {
     const p = svgP(fit.at)
     parts.push(
-      `<rect data-part="fitting" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - fit.size / 2)}" y="${n(p.y - fit.size / 2)}" width="${fit.size}" height="${fit.size}" fill="${style.barDark}" stroke="#1A1A1A" stroke-width="0.2"/>`,
+      `<rect data-part="fitting" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - fit.size / 2)}" y="${n(p.y - fit.size / 2)}" width="${fit.size}" height="${fit.size}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`,
     )
   }
   if (model.cornerJoint) {
     const p = svgP(model.cornerJoint)
     const s = style.cornerFittingPaper
     parts.push(
-      `<rect data-part="corner-joint" data-x="${n(model.cornerJoint.x)}" data-y="${n(model.cornerJoint.y)}" data-z="${n(model.cornerJoint.z)}" x="${n(p.x - s / 2)}" y="${n(p.y - s / 2)}" width="${s}" height="${s}" fill="${style.barDark}" stroke="#1A1A1A" stroke-width="0.22"/>`,
+      `<rect data-part="corner-joint" data-x="${n(model.cornerJoint.x)}" data-y="${n(model.cornerJoint.y)}" data-z="${n(model.cornerJoint.z)}" x="${n(p.x - s / 2)}" y="${n(p.y - s / 2)}" width="${s}" height="${s}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`,
     )
   }
   for (const dim of model.dims) {
@@ -217,6 +221,10 @@ export function renderSheet(sketch: Sketch): string {
   <defs>
     <pattern id="hatch" width="2.6" height="2.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <line x1="0" y1="0" x2="0" y2="2.6" stroke="${style.wallEdge}" stroke-width="0.32"/>
+    </pattern>
+    <pattern id="frost" width="2.4" height="2.4" patternUnits="userSpaceOnUse">
+      <circle cx="0.45" cy="0.5" r="0.16" fill="#CFC6B6"/>
+      <circle cx="1.6" cy="1.55" r="0.14" fill="#D9D0C0"/>
     </pattern>
   </defs>
   ${parts.join("\n  ")}
@@ -307,14 +315,15 @@ function paneId(pane: Model["panes"][number], index: number): string {
   return `${pane.role}-${pane.kind}-${index}`
 }
 
-function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean, index: number): string {
+function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => P2, isReturn: boolean, index: number, tone: GlassTone): string {
   const h = model.height
   const t = style.thicknessVisualMm
   const face = [pane.a, pane.b, { ...pane.b, z: h }, { ...pane.a, z: h }].map(svgP)
-  const fill = pane.kind === "door" || pane.kind === "sliding" ? style.glassDoor : style.glass
+  const fill = pane.kind === "door" || pane.kind === "sliding" ? tone.door : tone.fill
   const stroke = pane.kind === "sliding" ? 0.62 : pane.kind === "fixed" && isReturn ? 0.3 : style.doorStroke
   const through = model.track ? ` fill-opacity="0.58"` : ""
   const bits = [poly(face, fill, style.edge, stroke, `data-part="glass" data-kind="${pane.kind}" data-pane="${paneId(pane, index)}" data-id="${pane.id}"${through}`)]
+  if (tone.frosted) bits.push(poly(face, "url(#frost)", "none", 0, `data-part="frost"`))
   if (isReturn) {
     const sign = model.depthSign
     const far = pane.b
@@ -330,13 +339,13 @@ function paneFaces(pane: Model["panes"][number], model: Model, svgP: (v: V3) => 
       { x: pane.b.x + sign * t, y: pane.b.y, z: h },
       { x: pane.a.x + sign * t, y: pane.a.y, z: h },
     ].map(svgP)
-    bits.push(poly(edge, style.glassEdge, style.edge, 0.28))
-    bits.push(poly(top, style.glassTop, style.edge, 0.28))
+    bits.push(poly(edge, tone.edge, style.edge, 0.28))
+    bits.push(poly(top, tone.top, style.edge, 0.28))
   }
   return bits.join("\n")
 }
 
-function profileStrip(a: P2, b: P2): string {
+function profileStrip(a: P2, b: P2, fill: string, stroke: string): string {
   const dx = b.x - a.x
   const dy = b.y - a.y
   const len = Math.hypot(dx, dy) || 1
@@ -348,7 +357,7 @@ function profileStrip(a: P2, b: P2): string {
     { x: b.x + nx, y: b.y + ny },
     { x: a.x + nx, y: a.y + ny },
   ]
-  return poly(pts, "#4A545C", "#1A1A1A", 0.25, `data-part="profile"`)
+  return poly(pts, fill, stroke, 0.25, `data-part="profile"`)
 }
 
 function hatch(pts: P2[]): string {
@@ -357,7 +366,7 @@ function hatch(pts: P2[]): string {
   <polygon points="${points}" fill="url(#hatch)" stroke="none"/>`
 }
 
-function channel(a: P2, b: P2, part: string): string {
+function channel(a: P2, b: P2, part: string, fill: string, stroke: string): string {
   const dx = b.x - a.x
   const dy = b.y - a.y
   const len = Math.hypot(dx, dy) || 1
@@ -369,10 +378,10 @@ function channel(a: P2, b: P2, part: string): string {
   }
   const c = { x: a.x + ox, y: a.y + oy }
   const d = { x: b.x + ox, y: b.y + oy }
-  return `<line data-part="${part}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.bar}" stroke-width="1.3"/>
-  <line x1="${n(c.x)}" y1="${n(c.y)}" x2="${n(d.x)}" y2="${n(d.y)}" stroke="${style.bar}" stroke-width="0.7"/>
-  <line x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(c.x)}" y2="${n(c.y)}" stroke="${style.bar}" stroke-width="0.7"/>
-  <line x1="${n(b.x)}" y1="${n(b.y)}" x2="${n(d.x)}" y2="${n(d.y)}" stroke="${style.bar}" stroke-width="0.7"/>`
+  return `<line data-part="${part}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${fill}" stroke-width="1.3"/>
+  <line data-part="finish-edge" x1="${n(c.x)}" y1="${n(c.y)}" x2="${n(d.x)}" y2="${n(d.y)}" stroke="${stroke}" stroke-width="0.7"/>
+  <line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(c.x)}" y2="${n(c.y)}" stroke="${stroke}" stroke-width="0.7"/>
+  <line data-part="finish-edge" x1="${n(b.x)}" y1="${n(b.y)}" x2="${n(d.x)}" y2="${n(d.y)}" stroke="${stroke}" stroke-width="0.7"/>`
 }
 
 function trackBands(model: Model): { far: { a: V3; b: V3 }; near: { a: V3; b: V3 } }[] {
@@ -512,12 +521,12 @@ function knobHost(at: V3, panes: Model["panes"]): Model["panes"][number] | undef
   })
 }
 
-function knobMark(cx: number, cy: number, id: string): string {
+function knobMark(cx: number, cy: number, id: string, metal: Metal): string {
   const radius = style.knobPaperRadius
   const shine = { x: cx - radius * 0.32, y: cy - radius * 0.36 }
   return `<g data-part="knob">
-    <circle data-part="handle" data-type="knob"${id} cx="${n(cx)}" cy="${n(cy)}" r="${n(radius)}" fill="${style.knobFill}" stroke="${style.knobStroke}" stroke-width="0.28"/>
-    <circle data-part="knob-shine" cx="${n(shine.x)}" cy="${n(shine.y)}" r="${n(radius * 0.28)}" fill="${style.knobShine}"/>
+    <circle data-part="handle" data-type="knob"${id} cx="${n(cx)}" cy="${n(cy)}" r="${n(radius)}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.28"/>
+    <circle data-part="knob-shine" cx="${n(shine.x)}" cy="${n(shine.y)}" r="${n(radius * 0.28)}" fill="${metal.shine}"/>
   </g>`
 }
 
@@ -994,7 +1003,7 @@ function graphicHits(svg: string, box: Box): string[] {
   for (const match of svg.matchAll(/<(?:polyline|polygon)\b([^>]*)\/>/g)) {
     const attrs = match[1]
     const part = /data-part="([^"]+)"/.exec(attrs)?.[1] ?? ""
-    if (part === "wall" || part === "track-face") continue
+    if (part === "wall" || part === "track-face" || part === "frost" || part === "finish-edge") continue
     const points = pointList(/points="([^"]+)"/.exec(attrs)?.[1] ?? "")
     const closed = part === "arrow" && points.length > 2 ? [...points, points[0]] : points
     for (let i = 1; i < closed.length; i++) {

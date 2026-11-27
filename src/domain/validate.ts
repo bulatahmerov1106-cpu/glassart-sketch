@@ -18,10 +18,15 @@ export function validate(sketch: Sketch): Issue[] {
 
   if (sketch.layout === "L") {
     if (!sketch.front.panels.length) errors.push({ code: "E-CFG", message: "На фронте нет панелей." })
-    for (const panel of sketch.front.panels) pos("Ширина панели", panel.width)
+    for (const panel of sketch.front.panels) {
+      if (panel.kind === "door" && !(panel.width > 0)) {
+        errors.push({ code: "E-POS", message: "Ширина двери не может быть 0. Уменьшите глухую часть фронта." })
+      } else pos("Ширина панели", panel.width)
+    }
     if (!sketch.return?.panels.length) errors.push({ code: "E-CFG", message: "Нет полотна возврата." })
     for (const panel of sketch.return?.panels ?? []) pos("Глубина возврата", panel.width)
     const doors = sketch.front.panels.filter((p) => p.kind === "door")
+    if (!doors.length) errors.push({ code: "E-CFG", message: "В Г-образной нужна дверь. Две глухие выбрать нельзя." })
     if (doors.length > 1) errors.push({ code: "E-CFG", message: "У распашной в v1 одна дверь." })
     for (const door of doors) {
       const edge = door.swing?.hinge_edge
@@ -64,7 +69,7 @@ export function validate(sketch: Sketch): Issue[] {
 
   const specs = sketch.handles ?? (sketch.handle ? [sketch.handle] : [])
   for (const handle of specs) {
-    if (handle.type !== "horizontal" && handle.type !== "vertical" && handle.type !== "towel") continue
+    if (handle.type !== "horizontal" && handle.type !== "vertical") continue
     if (handle.length == null || Number.isNaN(handle.length)) {
       errors.push({ code: "E-RANGE", message: `Укажите длину от ${handleLimits.min} до ${handleLimits.max} мм.` })
     } else if (handle.length < handleLimits.min || handle.length > handleLimits.max) {
@@ -79,14 +84,16 @@ export function validate(sketch: Sketch): Issue[] {
     if (!side) errors.push({ code: "E-CFG", message: "У угловой раздвижной нет ширины бока." })
     pos("Фронт", front?.width)
     pos("Бок", side?.width)
-    if (sketch.bar?.mode && sketch.bar.mode !== "none") errors.push({ code: "E-CFG", message: "У угловой раздвижной штанги нет." })
+    if (sketch.bar?.mode && !["none", "wall_90", "wall_45", "along_180", "stabilizer"].includes(sketch.bar.mode)) {
+      errors.push({ code: "E-CFG", message: "Неизвестный режим штанги." })
+    }
   }
 
   if (!["L", "slide_line", "walkin", "corner_slide"].includes(sketch.layout)) {
     errors.push({ code: "E-CFG", message: "Неизвестный тип ограждения." })
   }
   const mode = sketch.bar?.mode
-  if (mode && !["none", "wall_90", "wall_45", "along_180"].includes(mode)) {
+  if (mode && !["none", "wall_90", "wall_45", "along_180", "stabilizer"].includes(mode)) {
     errors.push({ code: "E-CFG", message: "Неизвестный режим штанги." })
   }
 
@@ -119,7 +126,7 @@ export function warnings(sketch: Sketch): string[] {
 }
 
 function handleFitWarnings(sketch: Sketch): string[] {
-  if (!sketch.handle && !sketch.handles?.length && !sketch.towelRail?.on) return []
+  if (!sketch.handle && !sketch.handles?.length) return []
   const model = resolve(sketch)
   const pieces = handlePieces(model.handle, model.grips)
   if (!pieces.length) return []

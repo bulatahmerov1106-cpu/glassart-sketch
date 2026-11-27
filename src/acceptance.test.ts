@@ -12,6 +12,9 @@ import {
   examples,
 } from "./domain/examples"
 import { autoHingeCount } from "./domain/hinges"
+import { applyDoorScheme, setFrontFixed } from "./domain/l-scheme"
+import { parseMillimetres } from "./domain/millimetres"
+import { parseSketch } from "./domain/parse"
 import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
@@ -54,7 +57,7 @@ test("AC-02 геометрия эталона №1 совпадает с чер�
 
 test("AC-03 на листе №1 нужные размеры и подписи, без реквизитов и «40»", () => {
   const words = texts(renderSheet(exampleL970))
-  for (const token of ["600", "370", "970", "2050", "470", "дверь 600", "глухая 370", "глухая 970", "штанга", "коннектор", "наружу"]) {
+  for (const token of ["600", "370", "970", "2050", "470", "дверь 600", "глухая 370", "глухая 970", "труба", "коннектор", "наружу"]) {
     assert.ok(words.some((word) => word.includes(token)), token)
   }
   assert.ok(words.filter((word) => word === "970").length >= 2)
@@ -102,7 +105,12 @@ test("AC-09 двери 400 и 1100 строятся, 0 — E-POS, скоба 199
   tight.front.panels = [{ kind: "door", width: 500, swing: { hinge_edge: "left", direction: "out", angle: 90 } }, { kind: "fixed", width: 370 }]
   tight.handle = { type: "horizontal", length: 470, edge_offset: 40, edge_manual: true, center_height: 1025 }
   assert.equal(validate(tight).length, 0)
-  assert.ok(warnings(tight).some((note) => note.includes("выходит за стекло")))
+  const pulled = resolve(tight)
+  if (pulled.handle && pulled.handle.type !== "knob") {
+    const min = Math.min(pulled.handle.a.x, pulled.handle.b.x)
+    const max = Math.max(pulled.handle.a.x, pulled.handle.b.x)
+    assert.ok(min >= -1 && max <= 501, "ручка остаётся на стекле")
+  }
   for (const length of [199, 801]) {
     const sketch = structuredClone(exampleL970)
     sketch.handle = { ...sketch.handle!, length }
@@ -406,7 +414,7 @@ test("ручка раздвижной у ведущего края, не по ц
   const slideKnob = [...slideSvg.matchAll(/<circle\b([^>]*)\/>/g)].find((match) => /data-type="knob"/.test(match[1]))
   assert.ok(slideKnob)
   assert.ok(Math.abs(attr(slideKnob![1], "r") * 2 - 4.4) < 0.05)
-  assert.match(slideKnob![1], /fill="#9aa3ad"/)
+  assert.match(slideKnob![1], /fill="#C5CDD4"/)
   assert.match(renderSheet(barred), /data-type="bar"/)
   assert.equal((renderSheet(barred).match(/data-type="knob"/g) ?? []).length, 0)
   const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
@@ -448,7 +456,7 @@ test("подписи ручек целиком внутри своего сте�
   const towel = structuredClone(exampleSlideSide)
   towel.handles = [
     { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
-    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+    { target: "fixed", type: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
   ]
   for (const sketch of [towel, exampleL970, exampleCorner900, exampleSlideSide]) {
     const svg = renderSheet(sketch)
@@ -534,7 +542,7 @@ test("выноски ручки и полотенцесушителя, без п
   const sketch = structuredClone(exampleSlideSide)
   sketch.handles = [
     { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
-    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+    { target: "fixed", type: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
   ]
   const svg = renderSheet(sketch)
   const words = texts(svg)
@@ -544,7 +552,7 @@ test("выноски ручки и полотенцесушителя, без п
   assert.ok(words.includes("1000"))
   assert.ok(words.includes("60"))
   assert.ok(words.includes("R 620"))
-  assert.ok(words.includes("ручка-полотенцесушитель"))
+  assert.equal(words.some((word) => word.toLowerCase().includes("полотенце")), false)
   assert.ok(words.includes("W Paterno 470"))
   assert.equal(dimensionConflicts(svg).length, 0, dimensionConflicts(svg).join("; "))
   assert.equal(validate(sketch).length, 0)
@@ -568,7 +576,7 @@ test("размерные линии и стрелки не пересекают 
   for (const knob of knobs) {
     const diameter = attr(knob[1], "r") * 2
     assert.ok(diameter >= 4 && diameter <= 4.5, `диаметр ${diameter}`)
-    assert.match(knob[1], /fill="#9aa3ad"/)
+    assert.match(knob[1], /fill="#C5CDD4"/)
     assert.equal(/fill="#(?:F7F7F7|fff|ffffff)"/i.test(knob[1]), false)
   }
   assert.ok((svg.match(/data-part="knob-shine"/g) ?? []).length >= 2)
@@ -592,7 +600,7 @@ test("размерные линии не пересекаются и не зах
   const towel = structuredClone(exampleSlideSide)
   towel.handles = [
     { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
-    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+    { target: "fixed", type: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
   ]
   for (const sketch of [towel, exampleL970, exampleWalk, exampleCorner900, exampleSlideSide, exampleSlideDoorLeft]) {
     const hits = dimensionConflicts(renderSheet(sketch))
@@ -611,7 +619,7 @@ test("короткая выноска не пересекает стрелку �
   const sketch = structuredClone(exampleSlideSide)
   sketch.handles = [
     { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
-    { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+    { target: "fixed", type: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
   ]
   const clashes = graphicClashes(renderSheet(sketch))
   assert.deepEqual(clashes.filter((item) => /стрелка|ручка/.test(item)), [], clashes.join("; "))
@@ -646,6 +654,105 @@ test("AC-21 скоба 200–800 строится, вне диапазона н�
     sketch.handle = { type: "horizontal", length, edge_offset: 40, center_height: 1025 }
     assert.ok(validate(sketch).some((issue) => issue.code === "E-RANGE"))
   }
+})
+
+test("штанга Г-образной: труба, 90°, 45° к стене, стабилизатор и отсутствие", () => {
+  const labels: Record<string, string> = {
+    along_180: "труба",
+    wall_90: "штанга 90°",
+    wall_45: "штанга 45°",
+    stabilizer: "стабилизатор",
+  }
+  for (const mode of ["along_180", "wall_90", "wall_45", "stabilizer", "none"] as const) {
+    const sketch = structuredClone(exampleL970)
+    sketch.bar = { mode, wall_distance: 400 }
+    const model = resolve(sketch)
+    const words = texts(renderSheet(sketch))
+    if (mode === "none") {
+      assert.equal(model.bars.length, 0)
+      continue
+    }
+    assert.ok(model.bars.length > 0, mode)
+    assert.ok(words.includes(labels[mode]), `${mode}: ${words.join(" | ")}`)
+    if (mode === "wall_45") {
+      const bar = model.bars[0]
+      const onGlass = bar.a.y === 0 || bar.b.y === 0
+      const onWall = Math.abs(bar.a.x - 970) < 1 || Math.abs(bar.b.x - 970) < 1
+      assert.ok(onGlass && onWall)
+      assert.ok(Math.abs(Math.abs(bar.a.x - bar.b.x) - Math.abs(bar.a.y - bar.b.y)) < 1)
+    }
+    if (mode === "stabilizer") {
+      const bar = model.bars[0]
+      const length = Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y)
+      assert.ok(length < 250 && length > 100)
+    }
+  }
+  const corner = structuredClone(exampleCorner900)
+  corner.bar = { mode: "wall_45", wall_distance: 300 }
+  const angled = resolve(corner).bars[0]
+  assert.ok(Math.abs(angled.b.x - 900) < 1 && angled.a.y === 0)
+})
+
+test("поле миллиметров не превращает пустое в 0 и снимает ведущие нули", () => {
+  assert.equal(parseMillimetres(""), null)
+  assert.equal(parseMillimetres("054"), 54)
+  assert.equal(parseMillimetres("0"), 0)
+  assert.equal(parseMillimetres("800"), 800)
+})
+
+test("схема Г-образной не даёт дверь нулевой ширины и две глухие", () => {
+  const full = applyDoorScheme(exampleL970, "full")
+  assert.equal(full.front.panels.filter((panel) => panel.kind === "door").length, 1)
+  assert.ok(full.front.panels[0].width > 0)
+  const sized = structuredClone(exampleL970)
+  sized.front.panels = [
+    { kind: "door", width: 400, swing: { hinge_edge: "left", direction: "out", angle: 90 } },
+    { kind: "fixed", width: 400 },
+  ]
+  const blocked = setFrontFixed(sized, 800)
+  assert.ok(blocked.message?.includes("не может быть 0"))
+  const door = blocked.sketch.front.panels.find((panel) => panel.kind === "door")
+  assert.ok(door && door.width >= 200)
+  const none = structuredClone(exampleL970)
+  none.front.panels = [{ kind: "fixed", width: 800 }, { kind: "fixed", width: 170 }]
+  assert.ok(validate(none).some((issue) => issue.message.includes("нужна дверь")))
+})
+
+test("сторона петель переносит петли, ручка остаётся на стекле", () => {
+  const right = structuredClone(exampleL970)
+  right.front.panels[0] = { ...right.front.panels[0], swing: { hinge_edge: "right", direction: "out", angle: 90 } }
+  const model = resolve(right)
+  assert.ok(model.hinges.every((hinge) => hinge.x === 600))
+  if (model.handle && model.handle.type !== "knob") {
+    const min = Math.min(model.handle.a.x, model.handle.b.x)
+    const max = Math.max(model.handle.a.x, model.handle.b.x)
+    assert.ok(min >= -1 && max <= 601)
+  }
+  const left = resolve(exampleL970)
+  assert.ok(left.hinges.every((hinge) => hinge.x === 0))
+})
+
+test("полотенцесушитель из старого JSON становится горизонтальной планкой", () => {
+  const parsed = parseSketch({
+    layout: "slide_line",
+    handles: [{ target: "fixed", type: "towel", length: 470, model: "W Paterno 470", edge_offset: 300, center_height: 1200 }],
+  })
+  assert.equal(parsed.sketch?.handles?.[0].type, "horizontal")
+  assert.equal(texts(renderSheet(parsed.sketch!)).some((word) => word.toLowerCase().includes("полотенце")), false)
+})
+
+test("цвет фурнитуры и вид стекла видны на листе, трек контрастнее стекла", () => {
+  const gold = structuredClone(exampleL970)
+  gold.hardware.color = "GL"
+  assert.match(renderSheet(gold), /#C6A15B/)
+  const bronze = structuredClone(exampleWalk)
+  bronze.glass.type = "bronze"
+  assert.match(renderSheet(bronze), /#F0D7C0/)
+  const frosted = structuredClone(exampleSlideSide)
+  frosted.glass.type = "frosted"
+  const svg = renderSheet(frosted)
+  assert.match(svg, /id="frost"/)
+  assert.match(svg, /data-part="track-face"[^>]*#3E6278|fill="#3E6278"/)
 })
 
 function texts(svg: string): string[] {

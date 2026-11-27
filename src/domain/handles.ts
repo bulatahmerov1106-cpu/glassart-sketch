@@ -43,7 +43,7 @@ export function handlesOf(sketch: Sketch): HandleSpec[] {
   const sliding = sketch.layout === "slide_line" || sketch.layout === "corner_slide"
   const legacy = sketch.handle
   const base: Omit<HandleSpec, "target"> = {
-    type: legacy?.type && legacy.type !== "towel" ? legacy.type : (sliding ? "knob" : "horizontal"),
+    type: legacy?.type ?? (sliding ? "knob" : "horizontal"),
     length: legacy?.length ?? handleLimits.defaultLength,
     model: legacy?.model,
     edge_offset: legacy?.edge_offset ?? (sketch.layout === "corner_slide" ? cornerHandle.edgeOffsetMm : undefined),
@@ -61,8 +61,7 @@ export function handlesOf(sketch: Sketch): HandleSpec[] {
     const door = doors[0]
     list.push({
       target: rail.place === "door" ? (door?.id ?? "door") : (fixed?.id ?? "fixed"),
-      type: "towel",
-      orientation: rail.orientation,
+      type: "horizontal",
       length: rail.length,
       model: rail.model,
       edge_offset: rail.edge_offset,

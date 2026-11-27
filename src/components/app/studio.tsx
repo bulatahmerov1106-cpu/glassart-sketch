@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cornerSlide, glassThicknesses, glassTypes, hardwareColors, handleLimits, slide as slideCfg, slideHandle } from "@/config"
 import { exampleById, examples } from "@/domain/examples"
 import { blankHandle, glassChoices, handlesOf } from "@/domain/handles"
+import { applyDoorScheme, doorScheme, frontTotal, keepDoorWidth, setFrontFixed } from "@/domain/l-scheme"
+import { parseMillimetres } from "@/domain/millimetres"
 import { viewName } from "@/domain/filename"
 import { autoHingeCount } from "@/domain/hinges"
 import { parseSketch } from "@/domain/parse"
@@ -27,6 +29,7 @@ export function Studio() {
   const [busy, setBusy] = useState<Busy>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const svg = useMemo(() => renderSheet(sketch), [sketch])
@@ -42,7 +45,7 @@ export function Studio() {
       if (loaded) {
         loaded.handles = [
           { target: "door", type: "vertical", length: 620, model: "R 620", edge_offset: 60, edge_manual: true, center_height: 1000 },
-          { target: "fixed", type: "towel", orientation: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
+          { target: "fixed", type: "horizontal", length: 470, model: "W Paterno 470", edge_offset: 300, edge_manual: true, center_height: 1200 },
         ]
         setSketch(loaded)
       }
@@ -115,11 +118,11 @@ export function Studio() {
             </CardHeader>
             <CardContent className="space-y-5">
               {step === 0 && <FormStep sketch={sketch} onChange={patch} />}
-              {step === 1 && <SizeStep sketch={sketch} onChange={patch} />}
-              {step === 2 && <PanelsStep sketch={sketch} onChange={patch} />}
+              {step === 1 && <SizeStep sketch={sketch} onChange={patch} onEditing={setEditing} />}
+              {step === 2 && <PanelsStep sketch={sketch} onChange={patch} onEditing={setEditing} />}
               {step === 3 && <OpeningStep sketch={sketch} onChange={patch} />}
-              {step === 4 && <HardwareStep sketch={sketch} onChange={patch} />}
-              {step === 5 && <HandleStep sketch={sketch} onChange={patch} />}
+              {step === 4 && <HardwareStep sketch={sketch} onChange={patch} onEditing={setEditing} />}
+              {step === 5 && <HandleStep sketch={sketch} onChange={patch} onEditing={setEditing} />}
               {step === 6 && <GlassStep sketch={sketch} onChange={patch} />}
               {step === 7 && (
                 <div className="space-y-3 text-sm">
@@ -130,9 +133,9 @@ export function Studio() {
                   </div>
                 </div>
               )}
-              {issues.length > 0 && (
+              {issues.length > 0 && !editing && (
                 <ul className="space-y-1 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-                  {issues.map((issue) => <li key={issue.message}>{issue.code}: {issue.message}</li>)}
+                  {issues.map((issue) => <li key={issue.message}>{issue.message}</li>)}
                 </ul>
               )}
               {notes.length > 0 && (
@@ -225,33 +228,33 @@ function FormStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
   )
 }
 
-function SizeStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
+function SizeStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange: (next: Sketch) => void; onEditing: (on: boolean) => void }) {
   return (
     <div className="grid gap-4">
-      <MmField label="Высота стекла" value={sketch.height} onChange={(height) => onChange({ ...sketch, height })} />
+      <MmField label="Высота стекла" value={sketch.height} onEditing={onEditing} onChange={(height) => onChange({ ...sketch, height })} />
       {sketch.layout === "L" && (
         <>
-          <MmField label="Длина фронта" value={sketch.front.panels.reduce((s, p) => s + p.width, 0)} onChange={(total) => onChange(scaleFront(sketch, total))} />
-          <MmField label="Глубина возврата" value={sketch.return?.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, return: { panels: [{ kind: "fixed", width }], wall_far: true } })} />
+          <MmField label="Длина фронта" value={frontTotal(sketch)} onEditing={onEditing} onChange={(total) => onChange(scaleFront(sketch, total))} />
+          <MmField label="Глубина возврата" value={sketch.return?.panels[0]?.width ?? 0} onEditing={onEditing} onChange={(width) => onChange({ ...sketch, return: { panels: [{ kind: "fixed", width }], wall_far: true } })} />
         </>
       )}
       {sketch.layout === "walkin" && (
         <>
-          <MmField label="Ширина глухой" value={sketch.front.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })} />
-          <MmField label="Глубина зоны, D штанги" value={sketch.bar?.wall_distance ?? 0} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
+          <MmField label="Ширина глухой" value={sketch.front.panels[0]?.width ?? 0} onEditing={onEditing} onChange={(width) => onChange({ ...sketch, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })} />
+          <MmField label="Глубина зоны, D штанги" value={sketch.bar?.wall_distance ?? 0} onEditing={onEditing} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
         </>
       )}
       {sketch.layout === "slide_line" && sketch.slide && (
         <>
-          <MmField label="Глухая" value={sketch.front.panels[0]?.width ?? 0} onChange={(width) => onChange(setPanel(sketch, 0, { kind: "fixed", width }))} />
-          <MmField label="Проём, световой проход" value={sketch.slide.opening} onChange={(opening) => onChange({ ...sketch, slide: { ...sketch.slide!, opening } })} />
+          <MmField label="Глухая" value={sketch.front.panels[0]?.width ?? 0} onEditing={onEditing} onChange={(width) => onChange(setPanel(sketch, 0, { kind: "fixed", width }))} />
+          <MmField label="Проём, световой проход" value={sketch.slide.opening} onEditing={onEditing} onChange={(opening) => onChange({ ...sketch, slide: { ...sketch.slide!, opening } })} />
           <p className="text-sm text-[#3f3a34]">Стекло двери = проём + нахлёст = {slidingGlassWidth(sketch) ?? "—"} мм. Габарит {slidingOverall(sketch) ?? "—"} мм. Нахлёст {sketch.slide.overlap_mm ?? slideCfg.overlap_mm} мм с одной стороны, на лист не выносится.</p>
         </>
       )}
       {sketch.layout === "corner_slide" && (
         <>
-          <MmField label="Фронт A, по стеклу" value={sketch.front.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })} />
-          <MmField label="Бок B, по стеклу" value={sketch.return?.panels[0]?.width ?? 0} onChange={(width) => onChange({ ...sketch, return: { panels: [{ kind: "fixed", width }], wall_far: true } })} />
+          <MmField label="Фронт A, по стеклу" value={sketch.front.panels[0]?.width ?? 0} onEditing={onEditing} onChange={(width) => onChange({ ...sketch, front: { ...sketch.front, panels: [{ kind: "fixed", width }] } })} />
+          <MmField label="Бок B, по стеклу" value={sketch.return?.panels[0]?.width ?? 0} onEditing={onEditing} onChange={(width) => onChange({ ...sketch, return: { panels: [{ kind: "fixed", width }], wall_far: true } })} />
           <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)}</p>
         </>
       )}
@@ -259,7 +262,8 @@ function SizeStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketc
   )
 }
 
-function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
+function PanelsStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange: (next: Sketch) => void; onEditing: (on: boolean) => void }) {
+  const [note, setNote] = useState<string | null>(null)
   if (sketch.layout === "walkin") {
     return (
       <div className="space-y-3">
@@ -286,16 +290,29 @@ function PanelsStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
     )
   }
   if (sketch.layout === "corner_slide") {
-    return <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)} Нахлёст на лист не выносится. Штанги нет.</p>
+    return <p className="text-sm text-[#3f3a34]">{cornerHint(sketch)} Нахлёст на лист не выносится. Штангу выбирают на шаге фурнитуры.</p>
   }
+  const scheme = doorScheme(sketch)
+  const fixed = sketch.front.panels.find((panel) => panel.kind === "fixed")?.width ?? 0
+  const door = sketch.front.panels.find((panel) => panel.kind === "door")?.width ?? frontTotal(sketch)
   return (
     <div className="space-y-3">
-      {sketch.front.panels.map((panel, index) => (
-        <div key={index} className="grid gap-2 rounded-lg border border-border p-3">
-          <Toggle value={panel.kind} options={[["door", "Распашная"], ["fixed", "Глухая"]]} onChange={(kind) => onChange(setPanel(sketch, index, { ...panel, kind: kind as Panel["kind"], swing: kind === "door" ? panel.swing ?? { hinge_edge: "left", direction: "out", angle: 90 } : undefined }))} />
-          <MmField label="Ширина стекла" value={panel.width} onChange={(width) => onChange(setPanel(sketch, index, { ...panel, width }))} />
-        </div>
-      ))}
+      <Field label="Схема">
+        <Toggle value={scheme} options={[
+          ["corner", "Дверь у угла, глухое к стене"],
+          ["wall", "Глухое у угла, дверь к стене"],
+          ["full", "Дверь на всём фронте"],
+        ]} onChange={(next) => { setNote(null); onChange(applyDoorScheme(sketch, next as "corner" | "wall" | "full")) }} />
+      </Field>
+      <p className="text-sm text-[#3f3a34]">Возврат всегда глухой. Дверь {door} мм{scheme === "full" ? "" : `, глухая на фронте ${fixed} мм`}. Фронт {frontTotal(sketch)} мм.</p>
+      {scheme !== "full" && (
+        <MmField label="Ширина глухой на фронте" value={fixed} onEditing={onEditing} onChange={(width) => {
+          const result = setFrontFixed(sketch, width)
+          setNote(result.message)
+          onChange(result.sketch)
+        }} />
+      )}
+      {note && <p className="text-sm text-red-800">{note}</p>}
     </div>
   )
 }
@@ -320,9 +337,10 @@ function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sk
   }
   return (
     <div className="space-y-3">
-      <Field label="Петли">
+      <Field label="Петли на двери">
         <Toggle value={swing.hinge_edge} options={[["left", "Слева"], ["right", "Справа"]]} onChange={(hinge_edge) => setSwing({ hinge_edge: hinge_edge as Side })} />
       </Field>
+      <p className="text-sm text-[#3f3a34]">Петли встают на эту сторону двери. Ручка — на противоположном краю, внутри стекла.</p>
       <Field label="Открывание">
         <Toggle value={swing.direction} options={[["out", "Наружу"], ["in", "Внутрь"]]} onChange={(direction) => setSwing({ direction: direction as "out" | "in" })} />
       </Field>
@@ -330,7 +348,7 @@ function OpeningStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sk
   )
 }
 
-function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
+function HardwareStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange: (next: Sketch) => void; onEditing: (on: boolean) => void }) {
   const door = sketch.front.panels.find((panel) => panel.kind === "door")
   const auto = door ? autoHingeCount(door.width, sketch.height) : 2
   const manual = sketch.hinges_count !== "auto" && sketch.hinges_count != null
@@ -342,25 +360,28 @@ function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: S
       {sketch.layout === "L" && (
         <Field label={manual ? `Число петель: ${sketch.hinges_count}. Авто сейчас ${auto}` : `Число петель: авто ${auto}`}>
           <div className="flex flex-wrap items-center gap-2">
-            <Input className="h-10 w-24" type="number" min={2} value={manual ? sketch.hinges_count : auto} onChange={(event) => {
-              const value = Number(event.target.value)
-              if (Number.isFinite(value) && value >= 2) onChange({ ...sketch, hinges_count: value })
+            <Input className="h-10 w-24" inputMode="numeric" value={manual ? sketch.hinges_count : auto} onFocus={(event) => { onEditing(true); event.currentTarget.select() }} onBlur={() => onEditing(false)} onChange={(event) => {
+              const value = parseMillimetres(event.target.value)
+              if (value != null && value >= 2) onChange({ ...sketch, hinges_count: value })
             }} />
             <Button type="button" variant="outline" className="h-10 bg-white" onClick={() => onChange({ ...sketch, hinges_count: "auto" })}>Авто ({auto})</Button>
           </div>
           {manual && auto !== sketch.hinges_count && <p className="text-xs text-[#6d665c]">Авто теперь {auto}. Сбросить к авто?</p>}
         </Field>
       )}
-      {sketch.layout !== "slide_line" && sketch.layout !== "corner_slide" && (
+      {sketch.layout !== "slide_line" && (
         <Field label="Штанга">
           <Toggle
             value={sketch.bar?.mode ?? "none"}
             options={sketch.layout === "walkin"
-              ? [["wall_90", "90° к стене"], ["wall_45", "45°"]]
-              : [["none", "Нет"], ["wall_90", "90°"], ["wall_45", "45°"], ["along_180", "180° вдоль кромки"]]}
+              ? [["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"]]
+              : [["along_180", "Труба по периметру"], ["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"], ["stabilizer", "Стабилизатор"], ["none", "Нет"]]}
             onChange={(mode) => onChange({ ...sketch, bar: { ...sketch.bar, mode: mode as BarMode, wall_distance: sketch.bar?.wall_distance } })}
           />
         </Field>
+      )}
+      {(sketch.layout === "L" || sketch.layout === "corner_slide") && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45") && (
+        <MmField label="Вылет до стены, мм" value={sketch.bar?.wall_distance ?? 400} onEditing={onEditing} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
       )}
       {sketch.layout === "slide_line" && sketch.slide && (
         <label className="flex items-center gap-2 text-sm">
@@ -378,21 +399,21 @@ function HardwareStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: S
   )
 }
 
-function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Sketch) => void }) {
+function HandleStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange: (next: Sketch) => void; onEditing: (on: boolean) => void }) {
   const choices = glassChoices(sketch)
   const items = handlesOf(sketch)
   const commit = (handles: HandleSpec[]) => onChange({ ...sketch, handles, handle: undefined, towelRail: undefined })
   const patchAt = (index: number, patch: Partial<HandleSpec>) => commit(items.map((item, i) => i === index ? { ...item, ...patch } : item))
   return (
     <div className="space-y-4">
-      {items.length === 0 && <p className="text-sm text-[#6d665c]">Ручек нет. Добавьте кнопку, планку или полотенцесушитель.</p>}
+      {items.length === 0 && <p className="text-sm text-[#6d665c]">Ручек нет. Добавьте кнопку или планку.</p>}
       {items.map((handle, index) => {
         const onSwingDoor = sketch.layout === "L" && choices.find((choice) => choice.id === handle.target)?.kind === "door"
         const length = handle.length ?? handleLimits.defaultLength
         const edge = swingBarOffset(handle, !(onSwingDoor && handle.type === "horizontal"))
         const height = typeof handle.center_height === "number" ? handle.center_height : (onSwingDoor ? handleLimits.centerHeight : slideHandle.heightMm)
         const autoEdge = onSwingDoor && handle.type === "horizontal" && !handle.edge_manual
-        const bar = handle.type === "horizontal" || handle.type === "vertical" || handle.type === "towel"
+        const bar = handle.type === "horizontal" || handle.type === "vertical"
         return (
           <div key={`${handle.target}-${index}`} className="space-y-3 rounded-lg border border-border p-3">
             <div className="flex items-center justify-between gap-2">
@@ -405,32 +426,27 @@ function HandleStep({ sketch, onChange }: { sketch: Sketch; onChange: (next: Ske
               </select>
             </Field>
             <Field label="Тип">
-              <Toggle value={handle.type} options={[["knob", "Кнопка"], ["horizontal", "Горизонтальная планка"], ["vertical", "Вертикальная планка"], ["towel", "Полотенцесушитель"]]} onChange={(type) => patchAt(index, { type: type as HandleType, orientation: type === "towel" ? (handle.orientation ?? "horizontal") : handle.orientation, length })} />
+              <Toggle value={handle.type} options={[["knob", "Кнопка"], ["horizontal", "Горизонтальная планка"], ["vertical", "Вертикальная планка"]]} onChange={(type) => patchAt(index, { type: type as HandleType, length })} />
             </Field>
-            {handle.type === "towel" && (
-              <Field label="Ориентация">
-                <Toggle value={handle.orientation ?? "horizontal"} options={[["horizontal", "Горизонтальный"], ["vertical", "Вертикальный"]]} onChange={(orientation) => patchAt(index, { orientation: orientation as "horizontal" | "vertical" })} />
-              </Field>
-            )}
             {bar && (
               <Field label={`Длина, ${handleLimits.min}–${handleLimits.max} мм`}>
                 <Slider min={handleLimits.min} max={handleLimits.max} step={10} value={[length]} onValueChange={(value) => patchAt(index, { length: Array.isArray(value) ? value[0] : value })} />
-                <Input className="h-10" type="number" min={handleLimits.min} max={handleLimits.max} value={length} onChange={(event) => patchAt(index, { length: Number(event.target.value) })} />
+                <MmField label="Длина, мм" value={length} onEditing={onEditing} onChange={(next) => patchAt(index, { length: next })} />
               </Field>
             )}
-            <MmField label="От края стекла, мм" value={edge} onChange={(edge_offset) => patchAt(index, { edge_offset, edge_manual: true })} />
+            <MmField label="От края стекла, мм" value={edge} onEditing={onEditing} onChange={(edge_offset) => patchAt(index, { edge_offset, edge_manual: true })} />
             {autoEdge && <p className="text-sm text-[#6d665c]">Край планки в {handleLimits.edgeOffset} мм от притвора. Отступ пересчитается, если изменить длину.</p>}
-            <MmField label="Высота от пола до середины, мм" value={height} onChange={(center_height) => patchAt(index, { center_height })} />
+            <MmField label="Высота от пола до середины, мм" value={height} onEditing={onEditing} onChange={(center_height) => patchAt(index, { center_height })} />
             {bar && (
               <Field label="Модель, необязательно">
-                <Input className="h-10" value={handle.model ?? ""} placeholder={handle.type === "towel" ? "W Paterno 470" : "R 620"} onChange={(event) => patchAt(index, { model: event.target.value })} />
+                <Input className="h-10" value={handle.model ?? ""} placeholder="R 620" onChange={(event) => patchAt(index, { model: event.target.value })} />
               </Field>
             )}
           </div>
         )
       })}
       <Button type="button" variant="outline" className="h-10 bg-white" onClick={() => commit([...items, blankHandle(sketch)])}>+ добавить ручку</Button>
-      <p className="text-sm text-[#6d665c]">Для планки отсчёт идёт по центру. У раздвижной край — ведущий, напротив нахлёста. У распашной — край притвора, у глухого — край у стены. Полотенцесушитель рисуется планкой и подписывается «ручка-полотенцесушитель».</p>
+      <p className="text-sm text-[#6d665c]">Для планки отсчёт идёт по центру. У раздвижной край — ведущий, напротив нахлёста. У распашной — край притвора, у глухого — край у стены.</p>
     </div>
   )
 }
@@ -486,12 +502,12 @@ function setDoorSide(sketch: Sketch, door: Side): Sketch {
 function scaleFront(sketch: Sketch, total: number): Sketch {
   const sum = sketch.front.panels.reduce((s, p) => s + p.width, 0) || 1
   let used = 0
-  const panels = sketch.front.panels.map((panel, index) => {
+  const panels = keepDoorWidth(sketch.front.panels.map((panel, index) => {
     if (index === sketch.front.panels.length - 1) return { ...panel, width: total - used }
     const width = Math.max(1, Math.round((panel.width / sum) * total))
     used += width
     return { ...panel, width }
-  })
+  }))
   return { ...sketch, front: { ...sketch.front, panels } }
 }
 
@@ -524,11 +540,47 @@ function Toggle({ value, options, onChange }: { value: string; options: [string,
   )
 }
 
-function MmField({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function MmField({ label, value, onChange, onEditing }: { label: string; value: number; onChange: (value: number) => void; onEditing?: (on: boolean) => void }) {
+  const [text, setText] = useState(String(value))
+  const [focused, setFocused] = useState(false)
+  useEffect(() => {
+    if (!focused) setText(String(value))
+  }, [value, focused])
   return (
     <Field label={label}>
       <div className="relative">
-        <Input className="h-10 pr-12" type="number" value={Number.isFinite(value) ? value : ""} onChange={(event) => { const next = Number(event.target.value); if (Number.isFinite(next)) onChange(next) }} />
+        <Input
+          className="h-10 pr-12"
+          inputMode="numeric"
+          value={text}
+          onFocus={(event) => {
+            setFocused(true)
+            onEditing?.(true)
+            event.currentTarget.select()
+          }}
+          onBlur={() => {
+            setFocused(false)
+            onEditing?.(false)
+            const parsed = parseMillimetres(text)
+            if (parsed == null) {
+              setText(String(value))
+              return
+            }
+            onChange(parsed)
+            setText(String(parsed))
+          }}
+          onChange={(event) => {
+            const digits = event.target.value.replace(/[^\d]/g, "")
+            const parsed = parseMillimetres(digits)
+            if (parsed == null) {
+              setText("")
+              return
+            }
+            const shown = String(parsed)
+            setText(shown)
+            onChange(parsed)
+          }}
+        />
         <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-[#6d665c]">мм</span>
       </div>
     </Field>

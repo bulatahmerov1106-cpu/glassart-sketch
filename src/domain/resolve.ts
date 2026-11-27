@@ -151,23 +151,29 @@ function resolveL(sketch: Sketch): Model {
       })
     }
     cornerJoint = z0(cornerX, 0, bz)
-  } else if ((mode === "wall_90" || mode === "wall_45") && ret) {
-    const fixed = panes.find((p) => p.kind === "fixed")
-    if (fixed) {
-      const free = fixed.role === "return" ? z0(cornerX, 0, h) : z0(fixed.b.x, 0, h)
-      const d = sketch.bar?.wall_distance ?? fixed.width
-      if (mode === "wall_90") {
-        const end = fixed.role === "return" ? z0(cornerX + d, 0, h) : z0(free.x, d, h)
-        bars.push({ a: free, b: end })
-        fittings.push({ at: free, size: style.connectorPaper })
-        fittings.push({ at: end, size: style.wallFittingPaper })
-      } else {
-        const end = z0(0, d, h)
-        bars.push({ a: free, b: { ...end, x: fixed.role === "return" ? 0 : free.x - d } })
-        fittings.push({ at: free, size: style.connectorPaper })
-        fittings.push({ at: bars[0].b, size: style.wallFittingPaper })
+  } else if (mode === "stabilizer" && doorPane) {
+    const fixedFront = panes.filter((pane) => pane.kind === "fixed" && pane.role === "front")
+    let jointX = side === "left" ? doorPane.a.x : doorPane.b.x
+    let inward: 1 | -1 = side === "left" ? 1 : -1
+    for (const fixed of fixedFront) {
+      if (Math.abs(fixed.a.x - doorPane.b.x) < 1) {
+        jointX = doorPane.b.x
+        inward = -1
+      }
+      if (Math.abs(fixed.b.x - doorPane.a.x) < 1) {
+        jointX = doorPane.a.x
+        inward = 1
       }
     }
+    const bar = stabilizerBar(jointX, inward, h)
+    bars.push(bar)
+    fittings.push({ at: bar.a, size: style.connectorPaper })
+    fittings.push({ at: bar.b, size: style.connectorPaper })
+  } else if ((mode === "wall_90" || mode === "wall_45") && ret) {
+    const placed = placeBrace(mode, side === "left" ? frontSum : 0, side === "left" ? 1 : -1, h, sketch.bar?.wall_distance, frontSum)
+    bars.push(placed.bar)
+    fittings.push({ at: placed.bar.a, size: style.connectorPaper, label: "коннектор", labelAt: "below" })
+    fittings.push({ at: placed.bar.b, size: style.wallFittingPaper })
   }
 
   const walls: V3[][] = []
@@ -192,6 +198,7 @@ function resolveL(sketch: Sketch): Model {
       z0(cornerX, depth, h + over),
     ])
   }
+  if ((mode === "wall_90" || mode === "wall_45") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
 
   const dims: Model["dims"] = []
   cursor = 0
@@ -222,8 +229,12 @@ function resolveL(sketch: Sketch): Model {
   }
 
   const extraLabels: Model["extraLabels"] = []
-  if (mode === "along_180" && doorPane) {
-    extraLabels.push({ at: z0((doorPane.a.x + doorPane.b.x) / 2, 0, bz), text: "штанга", dy: 6.4 })
+  const barName = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
+  if (barName && bars[0]) {
+    const at = mode === "along_180" && doorPane
+      ? z0((doorPane.a.x + doorPane.b.x) / 2, 0, bz)
+      : mid(bars[0].a, bars[0].b)
+    extraLabels.push({ at, text: barName, dy: 6.4 })
   }
   if (sketch.handles) {
     const placed = applyHandleList(sketch, panes, dims, extraLabels)
@@ -298,7 +309,7 @@ function swingHandle(sketch: Sketch, door: Pane, hingeEdge: Side): Model["handle
   const into = hingeEdge === "left" ? -1 : 1
   const edge = swingBarOffset(spec, false)
   const zc = typeof spec?.center_height === "number" ? spec.center_height : handleLimits.centerHeight
-  const centerX = meetX + into * edge
+  const centerX = clampAlong(meetX + into * edge, door.a.x, door.b.x, type === "knob" ? 0 : (spec?.length ?? handleLimits.defaultLength) / 2)
   if (type === "knob") return { type: "knob", at: [z0(centerX, 0, zc)] }
   const length = spec?.length ?? handleLimits.defaultLength
   if (type === "vertical") {
@@ -310,6 +321,47 @@ function swingHandle(sketch: Sketch, door: Pane, hingeEdge: Side): Model["handle
   const b = z0(centerX + length / 2, 0, zc)
   const y = style.handleDepthMm
   return { type: "horizontal", length, a, b, gripA: { ...a, y }, gripB: { ...b, y } }
+}
+
+function braceReach(asked: number | undefined, span: number): number {
+  const wanted = asked && asked > 0 ? asked : 400
+  return Math.max(80, Math.min(wanted, Math.max(80, span - 40)))
+}
+
+function brace90(frontWallX: number, h: number, distance: number): Seg {
+  return { a: z0(frontWallX, 0, h), b: z0(frontWallX, distance, h) }
+}
+
+function brace45(frontWallX: number, sign: 1 | -1, h: number, distance: number): Seg {
+  return { a: z0(frontWallX - sign * distance, 0, h), b: z0(frontWallX, distance, h) }
+}
+
+function placeBrace(mode: "wall_90" | "wall_45", frontWallX: number, sign: 1 | -1, h: number, asked: number | undefined, span: number): { bar: Seg } {
+  const reach = braceReach(asked, span)
+  return { bar: mode === "wall_90" ? brace90(frontWallX, h, reach) : brace45(frontWallX, sign, h, reach) }
+}
+
+function stabilizerBar(jointX: number, inward: 1 | -1, h: number): Seg {
+  return { a: z0(jointX, 0, h), b: z0(jointX + inward * 180, 0, h) }
+}
+
+function wallStub(x: number, y: number, h: number): V3[] {
+  const half = 34
+  return [
+    z0(x - half, y, h - 70),
+    z0(x + half, y, h - 70),
+    z0(x + half, y, h + 36),
+    z0(x - half, y, h + 36),
+  ]
+}
+
+function clampAlong(value: number, start: number, end: number, half: number): number {
+  const lo = Math.min(start, end)
+  const hi = Math.max(start, end)
+  if (hi - lo < half * 2 + 24) return value
+  const innerLo = lo + half + 12
+  const innerHi = hi - half - 12
+  return Math.min(innerHi, Math.max(innerLo, value))
 }
 
 function paneMid(pane: Pane): V3 {
@@ -475,7 +527,7 @@ function resolveSlide(sketch: Sketch): Model {
   if (sketch.handles) listed = applyHandleList(sketch, panes, dims, towelLabels)
   else {
     annotateHardware(dims, towelLabels, hardware, sliding, () => fixedPane, sketch)
-    towel = placeTowel(sketch, panes, dims, towelLabels)
+    towel = null
   }
 
   const walls: V3[][] = []
@@ -622,12 +674,10 @@ function resolveCorner(sketch: Sketch): Model {
   ]
   const towelLabels: Model["extraLabels"] = []
   let listed: { handle: Model["handle"]; grips: Seg[] } | null = null
-  let towel: Seg | null = null
   if (sketch.handles) listed = applyHandleList(sketch, panes, dims, towelLabels)
-  else {
-    annotateHardware(dims, towelLabels, hardware, doors, fixedFor, sketch)
-    towel = placeTowel(sketch, panes, dims, towelLabels)
-  }
+  else annotateHardware(dims, towelLabels, hardware, doors, fixedFor, sketch)
+  const support = cornerSupport(sketch, h, frontW, sideW)
+  if (support.wall) walls.push(support.wall)
 
   return emptyRest({
     depthSign: -1,
@@ -644,15 +694,75 @@ function resolveCorner(sketch: Sketch): Model {
     uProfile,
     returnUProfile,
     slideArrows: arrows,
+    bars: support.bars,
+    fittings: support.fittings,
+    cornerJoint: support.cornerJoint,
     handle: listed?.handle ?? hardware.handle,
     grips: listed?.grips ?? hardware.grips,
-    towel,
+    towel: null,
     extraLabels: [
       { at: z0(frontW * 0.34, 0, h + 52), text: "трек" },
       ...(uOn ? [{ at: z0(frontW * 0.82, 0, -22), text: "П-профиль", dy: -9 }] : []),
       ...towelLabels,
+      ...(support.label ? [support.label] : []),
     ],
   })
+}
+
+function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number): {
+  bars: Seg[]
+  fittings: Model["fittings"]
+  cornerJoint: V3 | null
+  wall: V3[] | null
+  label: Model["extraLabels"][number] | null
+} {
+  const mode = sketch.bar?.mode ?? "none"
+  const lift = sketch.bar?.lift_drawing_mm ?? style.barLiftMm
+  const bz = h + lift
+  if (mode === "along_180") {
+    return {
+      bars: [
+        { a: z0(0, 0, bz), b: z0(frontW, 0, bz) },
+        { a: z0(0, 0, bz), b: z0(0, sideW, bz) },
+      ],
+      fittings: [
+        { at: z0(frontW, 0, bz), size: style.wallFittingPaper },
+        { at: z0(0, sideW, bz), size: style.wallFittingPaper },
+        { at: z0(frontW * 0.72, 0, bz), size: style.connectorPaper, label: "коннектор", labelAt: "below" },
+        { at: z0(0, sideW * 0.72, bz), size: style.connectorPaper, label: "коннектор", labelAt: "side" },
+      ],
+      cornerJoint: z0(0, 0, bz),
+      wall: null,
+      label: { at: z0(frontW * 0.45, 0, bz), text: "труба", dy: 6.4 },
+    }
+  }
+  if (mode === "wall_90" || mode === "wall_45") {
+    const placed = placeBrace(mode, frontW, 1, h, sketch.bar?.wall_distance, frontW)
+    return {
+      bars: [placed.bar],
+      fittings: [
+        { at: placed.bar.a, size: style.connectorPaper, label: "коннектор", labelAt: "below" },
+        { at: placed.bar.b, size: style.wallFittingPaper },
+      ],
+      cornerJoint: null,
+      wall: wallStub(placed.bar.b.x, placed.bar.b.y, h),
+      label: { at: mid(placed.bar.a, placed.bar.b), text: mode === "wall_90" ? "штанга 90°" : "штанга 45°", dy: 6 },
+    }
+  }
+  if (mode === "stabilizer") {
+    const bar = stabilizerBar(Math.min(180, frontW - 40), -1, h)
+    return {
+      bars: [bar],
+      fittings: [
+        { at: bar.a, size: style.connectorPaper },
+        { at: bar.b, size: style.connectorPaper },
+      ],
+      cornerJoint: null,
+      wall: null,
+      label: { at: mid(bar.a, bar.b), text: "стабилизатор", dy: 6 },
+    }
+  }
+  return { bars: [], fittings: [], cornerJoint: null, wall: null, label: null }
 }
 
 function applyHandleList(
@@ -671,30 +781,20 @@ function applyHandleList(
     if (placed.knob) knobs.push(placed.knob)
     if (placed.grip) {
       grips.push(placed.grip)
-      if (!bar && spec.type !== "towel") {
+      if (!bar) {
         const length = spec.length ?? handleLimits.defaultLength
         const vertical = Math.abs(placed.grip.a.z - placed.grip.b.z) > 1
         bar = { type: vertical ? "vertical" : "horizontal", length, a: placed.grip.a, b: placed.grip.b, gripA: placed.grip.a, gripB: placed.grip.b }
       }
     }
-    const verticalBar = spec.type === "vertical" || (spec.type === "towel" && spec.orientation === "vertical")
+    const verticalBar = spec.type === "vertical"
     pushHardwareDims(dims, placed.center, placed.lead, placed.axis, {
       verticalLength: verticalBar ? (spec.length ?? handleLimits.defaultLength) : undefined,
       knob: spec.type === "knob",
       cornerCallout: sketch.layout === "corner_slide" && spec.type === "knob" ? (pane.role === "return" ? "above" : "below") : undefined,
     })
     const modelName = spec.model?.trim()
-    if (spec.type === "towel") {
-      const orient = spec.orientation === "vertical" ? "vertical" : "horizontal"
-      const length = spec.length ?? handleLimits.defaultLength
-      const above = placed.center.z + (orient === "horizontal" ? length / 2 : 40) + 70
-      labels.push({
-        at: placed.axis === "x" ? z0(placed.center.x, pane.a.y, above) : z0(pane.a.x, placed.center.y, above),
-        text: modelName ? `ручка-полотенцесушитель ${modelName}` : "ручка-полотенцесушитель",
-        lines: modelName ? ["ручка-полотенцесушитель", modelName] : ["ручка-полотенцесушитель"],
-        paneId: pane.id,
-      })
-    } else if (modelName) {
+    if (modelName) {
       labels.push({
         at: captionAt(placed.center, pane, { axis: placed.axis, value: placed.lead, into: placed.into }),
         text: modelName,
@@ -719,7 +819,7 @@ function placeSpec(sketch: Sketch, spec: HandleSpec, pane: Pane, panes: Pane[]):
 } {
   const axis: "x" | "y" = pane.role === "return" ? "y" : "x"
   const swing = pane.kind === "door"
-  const orient = spec.type === "towel" ? (spec.orientation === "vertical" ? "vertical" : "horizontal") : spec.type
+  const orient = spec.type
   const length = spec.length ?? handleLimits.defaultLength
   const zc = typeof spec.center_height === "number"
     ? spec.center_height
@@ -730,9 +830,14 @@ function placeSpec(sketch: Sketch, spec: HandleSpec, pane: Pane, panes: Pane[]):
   const edge = swing && spec.type === "horizontal"
     ? swingBarOffset(spec, false)
     : (typeof spec.edge_offset === "number" ? spec.edge_offset : (pane.kind === "sliding" ? defaultSlideEdge(sketch) : handleLimits.edgeOffset))
+  const spanA = axis === "x" ? pane.a.x : pane.a.y
+  const spanB = axis === "x" ? pane.b.x : pane.b.y
+  const alongValue = swing
+    ? clampAlong(ref.value + ref.into * edge, spanA, spanB, orient === "horizontal" ? length / 2 : 0)
+    : ref.value + ref.into * edge
   const center = axis === "x"
-    ? z0(ref.value + ref.into * edge, pane.a.y, zc)
-    : z0(pane.a.x, ref.value + ref.into * edge, zc)
+    ? z0(alongValue, pane.a.y, zc)
+    : z0(pane.a.x, alongValue, zc)
   if (orient === "knob") return { knob: center, center, lead: ref.value, into: ref.into, axis }
   const half = length / 2
   const a = orient === "vertical"
@@ -764,7 +869,7 @@ function slideDoorHardware(
   const z = typeof rawZ === "number" ? rawZ : slideHandle.heightMm
   const type = sketch.handle?.type ?? "knob"
   if (!doors.length) return { handle: null, grips: [] }
-  if (type === "knob" || type === "towel") {
+  if (type === "knob") {
     return { handle: { type: "knob", at: doors.map((door) => slideAnchor(door, fixedFor(door), edge, z)) }, grips: [] }
   }
   const length = sketch.handle?.length ?? handleLimits.defaultLength
@@ -820,33 +925,6 @@ function annotateHardware(
     })
     if (name) labels.push({ at: captionAt(center, door, lead), text: name })
   })
-}
-
-function placeTowel(sketch: Sketch, panes: Pane[], dims: Model["dims"], labels: Model["extraLabels"]): Seg | null {
-  const rail = sketch.towelRail
-  if (!rail?.on || rail.length <= 0) return null
-  const role = rail.side ?? "front"
-  const host = panes.find((pane) => pane.role === role && (rail.place === "door" ? pane.kind !== "fixed" : pane.kind === "fixed"))
-  if (!host) return null
-  const axis = host.role === "return" ? "y" : "x"
-  const outer = outerEdge(host, panes)
-  const center = axis === "x"
-    ? z0(outer.lead + outer.into * rail.edge_offset, host.a.y, rail.center_height)
-    : z0(host.a.x, outer.lead + outer.into * rail.edge_offset, rail.center_height)
-  const half = rail.length / 2
-  const seg = rail.orientation === "vertical"
-    ? { a: z0(center.x, center.y, center.z - half), b: z0(center.x, center.y, center.z + half) }
-    : axis === "x"
-      ? { a: z0(center.x - half, center.y, center.z), b: z0(center.x + half, center.y, center.z) }
-      : { a: z0(center.x, center.y - half, center.z), b: z0(center.x, center.y + half, center.z) }
-  pushHardwareDims(dims, center, outer.lead, axis)
-  const caption = rail.model?.trim() ? `полотенцесушитель ${rail.model.trim()}` : "полотенцесушитель"
-  const above = center.z + (rail.orientation === "horizontal" ? rail.length / 2 : 30) + 80
-  labels.push({
-    at: axis === "x" ? z0(center.x, host.a.y, above) : z0(host.a.x, center.y, above),
-    text: caption,
-  })
-  return seg
 }
 
 function outerEdge(host: Pane, panes: Pane[]): { lead: number; into: 1 | -1 } {
