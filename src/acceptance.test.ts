@@ -36,6 +36,7 @@ test("AC-01 лист эталона №1 — A4, Liberation Sans, PNG 300 dpi", 
   assert.match(svg, /Liberation Sans/)
   assert.equal(pngPixelSize(300).width, 2480)
   assert.equal(pngPixelSize(300).height, 3508)
+  assert.ok(pngPixelSize().width >= 1240 && pngPixelSize().height >= 1754)
   const page = pdfPageMm()
   assert.equal(page.format, "a4")
   assert.equal(page.orientation, "portrait")
@@ -744,6 +745,44 @@ test("вид сверху показывает штангу трубкой и у
   assert.match(stab, /стабилизатор/)
 })
 
+test("врезка вида сверху не пересекает размеры и штанга остаётся внутри", () => {
+  const sheets = [
+    { ...structuredClone(exampleNicheSide), bar: { mode: "wall_90" as const, wall_distance: 900 } },
+    { ...structuredClone(exampleNicheSide), bar: { mode: "wall_45" as const, wall_distance: 900 } },
+    { ...structuredClone(exampleL970), bar: { mode: "wall_90" as const } },
+    { ...structuredClone(exampleUCenter), bar: { mode: "wall_90" as const } },
+    { ...structuredClone(exampleULeft), bar: { mode: "stabilizer" as const } },
+  ]
+  for (const sketch of sheets) {
+    const svg = renderSheet(sketch)
+    const hits = planHitsDrawing(svg)
+    assert.deepEqual(hits, [], `${sketch.layout} ${sketch.bar?.mode}: ${hits.join("; ")}`)
+    assert.match(svg, /стекло/)
+    assert.match(svg, /стена/)
+    assert.match(svg, /внутри/)
+    const enc = enclosureOf(sketch)
+    const model = resolve(sketch)
+    for (const bar of model.bars.filter((item) => item.profile === "tube" || item.profile === "stabilizer")) {
+      for (let step = 0; step <= 8; step++) {
+        const t = step / 8
+        const point = {
+          x: bar.a.x + (bar.b.x - bar.a.x) * t,
+          y: bar.a.y + (bar.b.y - bar.a.y) * t,
+        }
+        assert.equal(insideEnclosure(point, enc.polygon, 1.5), true, `${sketch.layout} ${sketch.bar?.mode} ${point.x.toFixed(0)},${point.y.toFixed(0)}`)
+      }
+    }
+    if (sketch.bar?.mode === "wall_45" && sketch.layout === "niche") {
+      const bar = model.bars.find((item) => item.profile === "tube")!
+      const span = sketch.front.panels.reduce((sum, panel) => sum + panel.width, 0)
+      assert.ok(Math.abs(bar.b.x) < 1 || Math.abs(bar.b.x - span) < 1)
+      assert.ok(bar.b.y > 1 && bar.a.y === 0)
+      const length = Math.round(Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y))
+      assert.match(svg, new RegExp(`>${length}<`))
+    }
+  }
+})
+
 test("штанга Г-образной: труба, 90°, 45° к стене, стабилизатор и отсутствие", () => {
   const labels: Record<string, string> = {
     along_180: "труба",
@@ -1032,6 +1071,90 @@ function insideDoor(point: { x: number; y: number }, doors: { a: { x: number; y:
     const hi = Math.max(door.a[axis], door.b[axis])
     return point[axis] > lo + 1 && point[axis] < hi - 1 && Math.abs(point[cross] - door.a[cross]) < 2
   })
+}
+
+function planHitsDrawing(svg: string): string[] {
+  const frame = /<rect\b([^>]*data-part="plan"[^>]*)\/>/.exec(svg)
+  if (!frame) return ["нет врезки"]
+  const box = {
+    x: numAttr(frame[1], "x"),
+    y: numAttr(frame[1], "y"),
+    w: numAttr(frame[1], "width"),
+    h: numAttr(frame[1], "height"),
+  }
+  const labels = labeledBoxes(svg)
+  for (const item of labels) {
+    if (!item.plan) continue
+    box.x = Math.min(box.x, item.x)
+    box.y = Math.min(box.y, item.y)
+    const right = Math.max(box.x + box.w, item.x + item.w)
+    const bottom = Math.max(box.y + box.h, item.y + item.h)
+    box.w = right - box.x
+    box.h = bottom - box.y
+  }
+  const hits: string[] = []
+  for (const line of svg.matchAll(/<line\b([^>]*)\/>/g)) {
+    if (!/data-part="dim-line"/.test(line[1])) continue
+    const x1 = numAttr(line[1], "x1")
+    const y1 = numAttr(line[1], "y1")
+    const x2 = numAttr(line[1], "x2")
+    const y2 = numAttr(line[1], "y2")
+    if (segmentMeetsBox(x1, y1, x2, y2, box)) hits.push("размер")
+  }
+  for (const item of labels) {
+    if (item.plan || item.header) continue
+    if (boxesMeet(box, item)) hits.push(item.text)
+  }
+  return [...new Set(hits)]
+}
+
+function labeledBoxes(svg: string): { text: string; x: number; y: number; w: number; h: number; plan: boolean; header: boolean }[] {
+  const boxes = []
+  for (const match of svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
+    const attrs = match[1]
+    const x = numAttr(attrs, "x")
+    const y = numAttr(attrs, "y")
+    const w = numAttr(attrs, "data-box-w")
+    const h = numAttr(attrs, "data-box-h")
+    boxes.push({
+      text: match[2].trim(),
+      x: x - w / 2,
+      y: y - h / 2,
+      w,
+      h,
+      plan: attrs.includes('data-part="plan"'),
+      header: attrs.includes('data-role="header"'),
+    })
+  }
+  return boxes
+}
+
+function numAttr(source: string, name: string): number {
+  return Number(new RegExp(`${name}="([^"]+)"`).exec(source)?.[1] ?? "NaN")
+}
+
+function boxesMeet(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+function segmentMeetsBox(x1: number, y1: number, x2: number, y2: number, box: { x: number; y: number; w: number; h: number }): boolean {
+  const inside = (x: number, y: number) => x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h
+  if (inside(x1, y1) || inside(x2, y2)) return true
+  const edges = [
+    [box.x, box.y, box.x + box.w, box.y],
+    [box.x + box.w, box.y, box.x + box.w, box.y + box.h],
+    [box.x + box.w, box.y + box.h, box.x, box.y + box.h],
+    [box.x, box.y + box.h, box.x, box.y],
+  ]
+  return edges.some(([ax, ay, bx, by]) => segmentsCross(x1, y1, x2, y2, ax, ay, bx, by))
+}
+
+function segmentsCross(x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, x4: number, y4: number): boolean {
+  const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+  if (Math.abs(den) < 1e-8) return false
+  const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den
+  const u = ((x1 - x3) * (y1 - y2) - (y1 - y3) * (x1 - x2)) / den
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1
 }
 
 function texts(svg: string): string[] {

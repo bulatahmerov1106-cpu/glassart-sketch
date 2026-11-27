@@ -10,7 +10,7 @@ const RAD = (projection.angleDeg * Math.PI) / 180
 const COS = Math.cos(RAD)
 const SIN = Math.sin(RAD)
 
-export function renderSheet(sketch: Sketch): string {
+export function renderSheet(sketch: Sketch, lift = 0): string {
   const model = resolve(sketch)
   const rawPts = collect(model)
   const projected = rawPts.map((item) => raw(item.p, item.sign))
@@ -18,7 +18,8 @@ export function renderSheet(sketch: Sketch): string {
   const maxX = Math.max(...projected.map((p) => p.x))
   const minY = Math.min(...projected.map((p) => p.y))
   const maxY = Math.max(...projected.map((p) => p.y))
-  const area = { x0: 32, y0: 36, x1: sheet.widthMm - 32, y1: 248 }
+  const hasPlan = sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45" || sketch.bar?.mode === "stabilizer"
+  const area = { x0: 32, y0: 36 + lift, x1: sheet.widthMm - 32, y1: 242 }
   const scale = chooseScale(sketch, maxX - minX, maxY - minY, area.x1 - area.x0, area.y1 - area.y0)
   const ox = (area.x0 + area.x1) / 2 - (scale * (minX + maxX)) / 2
   const oy = (area.y0 + area.y1) / 2 - (scale * (minY + maxY)) / 2
@@ -41,7 +42,7 @@ export function renderSheet(sketch: Sketch): string {
   const parts: string[] = []
   parts.push(frame())
   parts.push(header(sketch))
-  if (sketch.layout === "trapezoid") parts.push(planView(sketch))
+  if (sketch.layout === "trapezoid" && !hasPlan) parts.push(planView(sketch))
 
   for (const wall of model.walls) parts.push(hatch(wall.map(svgP)))
   for (const wall of model.rightWalls ?? []) parts.push(hatch(wall.map(svgR)))
@@ -283,7 +284,11 @@ export function renderSheet(sketch: Sketch): string {
       ? `data-part="handle-label" data-id="${extra.paneId}"`
       : `data-part="label"`))
   }
-  const top = topView(sketch, model)
+  if (hasPlan && lift === 0) {
+    const bottom = contentBottom(parts.join("\n"))
+    if (bottom > 228) return renderSheet(sketch, 42)
+  }
+  const top = hasPlan ? topView(sketch, model, contentBottom(parts.join("\n")) + 6) : ""
   if (top) parts.push(top)
 
   return `<svg xmlns="http://www.w3.org/2000/svg" data-part="sheet" data-layout="${sketch.layout}" viewBox="0 0 ${sheet.widthMm} ${sheet.heightMm}" width="100%" height="100%" font-family="Liberation Sans, Arial, sans-serif">
@@ -384,7 +389,7 @@ function planView(sketch: Sketch): string {
   const maxX = Math.max(...world.map((p) => p.x))
   const minY = Math.min(...world.map((p) => p.y))
   const maxY = Math.max(...world.map((p) => p.y))
-  const box = { x: 118, y: 252, w: 78, h: 30 }
+  const box = { x: 12, y: 258, w: 64, h: 24 }
   const scale = Math.min(box.w / Math.max(maxX - minX, 1), box.h / Math.max(maxY - minY, 1))
   const ox = box.x + (box.w - (maxX - minX) * scale) / 2 - minX * scale
   const oy = box.y + box.h - (0 - minY) * scale
@@ -403,91 +408,110 @@ function planView(sketch: Sketch): string {
   </g>`
 }
 
-function topView(sketch: Sketch, model: Model): string {
+function contentBottom(markup: string): number {
+  let bottom = 0
+  for (const match of markup.matchAll(/<text\b([^>]*)>/g)) {
+    if (match[1].includes('data-part="plan"')) continue
+    const y = Number(/ y="([^"]+)"/.exec(` ${match[1]}`)?.[1])
+    const h = Number(/data-box-h="([^"]+)"/.exec(match[1])?.[1] ?? 0)
+    if (Number.isFinite(y)) bottom = Math.max(bottom, y + h / 2)
+  }
+  for (const match of markup.matchAll(/<line\b([^>]*data-part="dim-line"[^>]*)\/>/g)) {
+    const y1 = Number(/y1="([^"]+)"/.exec(match[1])?.[1])
+    const y2 = Number(/y2="([^"]+)"/.exec(match[1])?.[1])
+    if (Number.isFinite(y1)) bottom = Math.max(bottom, y1)
+    if (Number.isFinite(y2)) bottom = Math.max(bottom, y2)
+  }
+  return bottom
+}
+
+function topView(sketch: Sketch, model: Model, planTop = 228): string {
   const mode = sketch.bar?.mode
   if (mode !== "wall_90" && mode !== "wall_45" && mode !== "stabilizer") return ""
   const bars = model.bars.filter((bar) => bar.profile === "tube" || bar.profile === "stabilizer")
   if (!bars.length) return ""
   const glass = model.panes.map((pane) => ({ a: { x: pane.a.x, y: pane.a.y }, b: { x: pane.b.x, y: pane.b.y } }))
   const walls = planWalls(sketch)
-  const cloud = [
-    ...glass.flatMap((seg) => [seg.a, seg.b]),
-    ...walls.flatMap((seg) => [seg.a, seg.b]),
-    ...bars.flatMap((bar) => [{ x: bar.a.x, y: bar.a.y }, { x: bar.b.x, y: bar.b.y }]),
-  ]
+  const enc = enclosureOf(sketch)
+  const cloud = [...enc.polygon]
   const minX = Math.min(...cloud.map((p) => p.x))
   const maxX = Math.max(...cloud.map((p) => p.x))
   const minY = Math.min(...cloud.map((p) => p.y))
   const maxY = Math.max(...cloud.map((p) => p.y))
-  const box = sketch.layout === "trapezoid"
-    ? { x: 12, y: 252, w: 78, h: 36 }
-    : { x: 126, y: 252, w: 72, h: 36 }
-  const scale = Math.min((box.w - 16) / Math.max(maxX - minX, 1), (box.h - 14) / Math.max(maxY - minY, 1))
-  const ox = box.x + 8 - minX * scale
-  const oy = box.y + box.h - 6 + minY * scale
+  const spanX = Math.max(maxX - minX, 1)
+  const spanY = Math.max(maxY - minY, 1)
+  const band = { x: 10, y: planTop, w: sheet.widthMm - 20 }
+  const availH = Math.max(40, 290 - band.y)
+  const label = 9
+  const pad = 8
+  const scale = Math.min((band.w - pad * 2) / spanX, (availH - pad * 2) / spanY)
+  const usedW = spanX * scale
+  const usedH = spanY * scale
+  const frame = {
+    x: band.x + (band.w - (usedW + pad * 2)) / 2,
+    y: band.y,
+    w: usedW + pad * 2,
+    h: usedH + pad * 2,
+  }
+  const ox = frame.x + pad - minX * scale
+  const oy = frame.y + frame.h - pad + minY * scale
   const map = (p: { x: number; y: number }) => ({ x: ox + p.x * scale, y: oy - p.y * scale })
   const bits: string[] = []
-  bits.push(`<rect data-part="plan" x="${n(box.x)}" y="${n(box.y)}" width="${n(box.w)}" height="${n(box.h)}" fill="#FBF9F4" stroke="${style.frameColor}" stroke-width="0.3"/>`)
-  const caption = mode === "stabilizer" ? "Вид сверху" : `Вид сверху · ${mode === "wall_90" ? "штанга 90°" : "штанга 45°"}`
-  bits.push(text(box.x + box.w / 2, box.y - 2.6, caption, 5.6, style.frameColor, `font-weight="700" data-role="header" data-part="plan"`))
-  const mid = cloud.reduce((sum, p) => ({ x: sum.x + p.x, y: sum.y + p.y }), { x: 0, y: 0 })
-  mid.x /= cloud.length
-  mid.y /= cloud.length
+  bits.push(`<rect data-part="plan" data-plan="frame" x="${n(frame.x)}" y="${n(frame.y)}" width="${n(frame.w)}" height="${n(frame.h)}" fill="#FBF9F4" stroke="${style.frameColor}" stroke-width="0.35"/>`)
+  const title = mode === "stabilizer" ? "Вид сверху · стабилизатор" : `Вид сверху · ${mode === "wall_90" ? "штанга 90°" : "штанга 45°"}`
+  bits.push(text(frame.x + frame.w / 2, frame.y + 5.2, title, label, style.frameColor, `font-weight="700" data-role="header" data-part="plan"`))
+  const mid = {
+    x: enc.polygon.reduce((sum, p) => sum + p.x, 0) / enc.polygon.length,
+    y: enc.polygon.reduce((sum, p) => sum + p.y, 0) / enc.polygon.length,
+  }
   for (const wall of walls) {
     const a = map(wall.a)
     const b = map(wall.b)
     const outward = { x: (wall.a.x + wall.b.x) / 2 - mid.x, y: (wall.a.y + wall.b.y) / 2 - mid.y }
-    const band = offsetBand(a, b, outward, 3.2)
-    bits.push(`<polygon data-part="plan" points="${band.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="${style.wallFill}" stroke="${style.wallEdge}" stroke-width="0.25"/>`)
-    bits.push(`<polygon data-part="plan" points="${band.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="url(#hatch)" fill-opacity="0.45" stroke="none"/>`)
+    const hatch = offsetBand(a, b, outward, 3.4)
+    bits.push(`<polygon data-part="plan" points="${hatch.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="${style.wallFill}" stroke="${style.wallEdge}" stroke-width="0.3"/>`)
+    bits.push(`<polygon data-part="plan" points="${hatch.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="url(#hatch)" fill-opacity="0.5" stroke="none"/>`)
   }
   for (const seg of glass) {
     const a = map(seg.a)
     const b = map(seg.b)
-    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.7"/>`)
+    bits.push(`<line data-part="plan" data-plan="glass" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.9"/>`)
   }
-  const tubes = bars.filter((bar) => bar.profile === "tube")
-  const braces = tubes.length ? tubes : bars.filter((bar) => bar.profile === "stabilizer")
-  for (const bar of braces) {
+  const inside = map({ x: minX + spanX * 0.5, y: minY + spanY * 0.62 })
+  bits.push(text(frame.x + frame.w / 2, frame.y + frame.h - 4.2, "стекло", label, style.frameColor, `data-role="header" data-part="plan"`))
+  bits.push(text(frame.x + 11, frame.y + 14, "стена", label, style.muted, `data-role="header" data-part="plan"`))
+  bits.push(text(inside.x, inside.y, "внутри", label, style.muted, `data-role="header" data-part="plan"`))
+  for (const bar of bars) {
     const a = map({ x: bar.a.x, y: bar.a.y })
     const b = map({ x: bar.b.x, y: bar.b.y })
-    const width = bar.profile === "stabilizer" ? 1.7 : 1.45
-    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.frameColor}" stroke-width="${width + 0.45}" stroke-linecap="round"/>`)
-    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#C5CDD4" stroke-width="${width}" stroke-linecap="round"/>`)
-    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#F7F4EE" stroke-width="0.35" stroke-linecap="round"/>`)
+    const width = bar.profile === "stabilizer" ? 1.8 : 1.6
+    bits.push(`<line data-part="plan" data-plan="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#8E99A4" stroke-width="${width + 0.7}" stroke-linecap="butt"/>`)
+    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#E7EDF1" stroke-width="${n(width * 0.35)}" stroke-linecap="butt"/>`)
   }
-  if (mode === "stabilizer") {
-    const joint = bars.find((bar) => bar.profile === "stabilizer")
-    if (joint) {
-      const at = map({ x: joint.b.x, y: joint.b.y })
-      bits.push(text(at.x + 8, at.y + 3, "стабилизатор", 4.6, style.barDark, `data-role="header" data-part="plan"`))
-    }
-    return `<g data-part="plan">${bits.join("")}</g>`
+  const sample = bars.find((bar) => bar.profile === "tube")
+  if (sample && (mode === "wall_90" || mode === "wall_45")) {
+    const length = Math.round(Math.hypot(sample.b.x - sample.a.x, sample.b.y - sample.a.y))
+    const a = map({ x: sample.a.x, y: sample.a.y })
+    const b = map({ x: sample.b.x, y: sample.b.y })
+    const inward = inwardPaper(a, b, inside)
+    const normal = { x: -inward.x, y: -inward.y }
+    const gap = 7
+    const da = { x: a.x + normal.x * gap, y: a.y + normal.y * gap }
+    const db = { x: b.x + normal.x * gap, y: b.y + normal.y * gap }
+    bits.push(`<line data-part="plan" data-plan="length" x1="${n(da.x)}" y1="${n(da.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.28"/>`)
+    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(da.x)}" y2="${n(da.y)}" stroke="${style.dim}" stroke-width="0.22"/>`)
+    bits.push(`<line data-part="plan" x1="${n(b.x)}" y1="${n(b.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.22"/>`)
+    bits.push(text((da.x + db.x) / 2, (da.y + db.y) / 2, String(length), label, style.dim, `data-role="header" data-part="plan"`))
+    const origin = mode === "wall_90" ? a : b
+    const from = mapDir(mode === "wall_90"
+      ? unit({ x: -(sample.b.y - sample.a.y), y: sample.b.x - sample.a.x })
+      : wallDirection(sample, walls))
+    const to = mapDir(mode === "wall_90"
+      ? unit({ x: sample.b.x - sample.a.x, y: sample.b.y - sample.a.y })
+      : unit({ x: sample.a.x - sample.b.x, y: sample.a.y - sample.b.y }))
+    bits.push(`<path data-part="plan" d="${arcPath(origin, from, to, 7)}" fill="none" stroke="${style.frameColor}" stroke-width="0.32"/>`)
+    bits.push(text(origin.x + (from.x + to.x) * 6, origin.y + (from.y + to.y) * 6, mode === "wall_90" ? "90°" : "45°", label, style.frameColor, `data-role="header" data-part="plan"`))
   }
-  const sample = tubes[0]
-  if (!sample) return `<g data-part="plan">${bits.join("")}</g>`
-  const length = Math.round(Math.hypot(sample.b.x - sample.a.x, sample.b.y - sample.a.y))
-  const a = map({ x: sample.a.x, y: sample.a.y })
-  const b = map({ x: sample.b.x, y: sample.b.y })
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const len = Math.hypot(dx, dy) || 1
-  const nx = -dy / len
-  const ny = dx / len
-  const gap = 4.2
-  const da = { x: a.x + nx * gap, y: a.y + ny * gap }
-  const db = { x: b.x + nx * gap, y: b.y + ny * gap }
-  bits.push(`<line data-part="plan" x1="${n(da.x)}" y1="${n(da.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.edge}" stroke-width="0.25"/>`)
-  bits.push(text((da.x + db.x) / 2, (da.y + db.y) / 2 - 1.3, String(length), 4.8, style.frameColor, `data-role="header" data-part="plan"`))
-  const wall = wallDirection(sample, walls)
-  const incoming = unit({ x: sample.a.x - sample.b.x, y: sample.a.y - sample.b.y })
-  const origin = mode === "wall_90" ? a : b
-  const from = mode === "wall_90" ? unit({ x: -sample.b.y + sample.a.y, y: sample.b.x - sample.a.x }) : wall
-  const to = mode === "wall_90" ? unit({ x: sample.b.x - sample.a.x, y: sample.b.y - sample.a.y }) : incoming
-  const fromP = mapDir(from)
-  const toP = mapDir(to)
-  bits.push(`<path data-part="plan" d="${arcPath(origin, fromP, toP, mode === "wall_90" ? 4.6 : 5.2)}" fill="none" stroke="${style.frameColor}" stroke-width="0.28"/>`)
-  bits.push(text(origin.x + (fromP.x + toP.x) * 4.2, origin.y + (fromP.y + toP.y) * 4.2, mode === "wall_90" ? "90°" : "45°", 4.2, style.frameColor, `data-role="header" data-part="plan"`))
   return `<g data-part="plan">${bits.join("")}</g>`
 }
 
@@ -544,6 +568,21 @@ function offsetBand(a: P2, b: P2, outward: { x: number; y: number }, width: numb
     { x: b.x + nx * width, y: b.y + ny * width },
     { x: a.x + nx * width, y: a.y + ny * width },
   ]
+}
+
+function inwardPaper(a: P2, b: P2, inside: P2): { x: number; y: number } {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy) || 1
+  let x = -dy / len
+  let y = dx / len
+  const mx = (a.x + b.x) / 2
+  const my = (a.y + b.y) / 2
+  if ((inside.x - mx) * x + (inside.y - my) * y < 0) {
+    x = -x
+    y = -y
+  }
+  return { x, y }
 }
 
 function unit(v: { x: number; y: number }): { x: number; y: number } {

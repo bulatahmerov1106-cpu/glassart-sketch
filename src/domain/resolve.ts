@@ -553,7 +553,7 @@ function resolveWalk(sketch: Sketch): Model {
       ? [{
           at: mid((bars.find((bar) => bar.profile !== "wall-edge") ?? bars[0]).a, (bars.find((bar) => bar.profile !== "wall-edge") ?? bars[0]).b),
           text: mode === "stabilizer" ? "стабилизатор" : mode === "along_180" ? "труба" : "штанга",
-          dy: 5,
+          dy: 14,
           leader: mode === "stabilizer" || mode === "wall_45" || mode === "wall_90",
         }]
       : [],

@@ -211,6 +211,12 @@ export function nichePartial(sketch: Sketch): Part {
     wallFaces.push({ points: innerFace({ x: 0, y: 0 }, { x: 0, y: 1 }, h, depth, cap) })
     wallFaces.push({ points: innerFace({ x: total, y: 0 }, { x: 0, y: 1 }, h, depth, cap) })
     wallFaces.push({ points: bandFace({ x: 0, y: depth }, { x: total, y: depth }, h, cap) })
+  } else if (mode === "wall_45") {
+    for (const bar of bars) {
+      if (bar.profile !== "tube") continue
+      const wallX = Math.abs(bar.b.x) < 1 ? 0 : total
+      wallFaces.push({ points: innerFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h, Math.max(bar.b.y, 80), 40) })
+    }
   } else if (mode === "stabilizer") {
     for (const wallX of [0, total]) {
       const lands = bars.filter((bar) => Math.abs(bar.b.x - wallX) < 1.5 && bar.b.y > 20)
