@@ -2,8 +2,8 @@
 
 type P = { x: number; y: number; z: number }
 
-export const stabilizerChannelMm = 270
-export const stabilizerArmMm = 180
+export const stabilizerChannelMm = 260
+export const stabilizerArmMm = 260
 
 export function stabilizerParts(
   host: { a: P; b: P; width: number },
@@ -26,9 +26,10 @@ export function stabilizerParts(
   const bend = at(bendDist)
   const alongA = at(startDist)
   const arm = Math.hypot(perp.x, perp.y) || 1
+  const reach = Math.min(Math.max(80, armMm), stabilizerArmMm)
   const armEnd = {
-    x: bend.x + (perp.x / arm) * armMm,
-    y: bend.y + (perp.y / arm) * armMm,
+    x: bend.x + (perp.x / arm) * reach,
+    y: bend.y + (perp.y / arm) * reach,
     z: bend.z,
   }
   return { alongA, bend, armEnd }

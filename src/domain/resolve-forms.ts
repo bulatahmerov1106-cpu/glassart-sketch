@@ -146,8 +146,7 @@ function pushStabilizer(
     { a: parts.alongA, b: parts.bend, wing, profile: "stabilizer" },
     { a: parts.bend, b: parts.armEnd, wing, profile: "stabilizer" },
   )
-  fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, wing, plate: true })
-  walls.push(stub(parts.armEnd.x, parts.armEnd.y, h))
+  fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, wing, plate: true, profile: "stabilizer" })
 }
 
 export function nichePartial(sketch: Sketch): Part {
@@ -453,13 +452,15 @@ export function trapezoidPartial(sketch: Sketch): Part {
       const hit = rayHit(origin, dir, [backWall])
       if (!hit) continue
       if (mode === "stabilizer") {
-        const channel = Math.min(270, Math.max(48, host.width * 0.38 - 16))
+        const channel = Math.min(260, Math.max(48, host.width * 0.38 - 16))
+        const span = Math.hypot(hit.x - origin.x, hit.y - origin.y) || 1
+        const reach = Math.min(260, span)
+        const end = { x: origin.x + ((hit.x - origin.x) / span) * reach, y: origin.y + ((hit.y - origin.y) / span) * reach }
         const alongA = z0(origin.x - ux * channel, origin.y - uy * channel, h + 8)
         const bend = z0(origin.x, origin.y, h + 8)
         bars.push({ a: alongA, b: bend, wing, profile: "stabilizer" })
-        bars.push({ a: bend, b: z0(hit.x, hit.y, h + 8), wing, profile: "stabilizer" })
-        fittings.push({ at: z0(hit.x, hit.y, h + 8), size: style.wallFittingPaper, plate: true, wing })
-        if (!wing) extraWalls.push(stub(hit.x, hit.y, h))
+        bars.push({ a: bend, b: z0(end.x, end.y, h + 8), wing, profile: "stabilizer" })
+        fittings.push({ at: z0(end.x, end.y, h + 8), size: style.wallFittingPaper, plate: true, profile: "stabilizer", wing })
       } else {
         const bar: Seg = { a: z0(origin.x, origin.y, h), b: z0(hit.x, hit.y, h), wing }
         bars.push(bar)

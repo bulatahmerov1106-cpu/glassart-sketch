@@ -335,7 +335,7 @@ function PanelsStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange:
             ["fixed-door-fixed", "Глухое, дверь, глухое"],
           ]} onChange={(next) => { setNote(null); onChange(applyNicheScheme(sketch, next as typeof scheme)) }} />
         </Field>
-        <p className="text-sm text-[#3f3a34]">Дверь {sketch.front.panels.find((panel) => panel.kind === "door")?.width ?? 0} мм. На дверь штанга не ставится.</p>
+        <p className="text-sm text-[#3f3a34]">Дверь {sketch.front.panels.find((panel) => panel.kind === "door")?.width ?? 0} мм. На дверь ничего не крепится.</p>
       </div>
     )
   }

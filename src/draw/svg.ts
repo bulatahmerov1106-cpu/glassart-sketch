@@ -155,20 +155,32 @@ export function renderSheet(sketch: Sketch): string {
     parts.push(arrowHead(b, { x: b.x - a.x, y: b.y - a.y }, style.accent))
   }
 
+  const stabBars = model.bars.filter((bar) => bar.profile === "stabilizer")
+  const glassMid = model.panes.reduce((acc, pane) => {
+    const p = pane.role === "right" ? svgR(pane.labelAt) : svgP(pane.labelAt)
+    return { x: acc.x + p.x, y: acc.y + p.y }
+  }, { x: 0, y: 0 })
+  if (model.panes.length) {
+    glassMid.x /= model.panes.length
+    glassMid.y /= model.panes.length
+  }
+  for (let i = 0; i + 1 < stabBars.length; i += 2) {
+    const channel = stabBars[i]
+    parts.push(stabilizerBody(at(channel.a, channel.wing), at(channel.b, channel.wing), scale, metal, glassMid))
+  }
   for (const bar of model.bars) {
+    if (bar.profile === "stabilizer") continue
     const a = at(bar.a, bar.wing)
     const b = at(bar.b, bar.wing)
-    const stab = bar.profile === "stabilizer"
-    const stroke = stab ? 2.2 : style.barStroke
-    const cap = stab ? "square" : "butt"
     parts.push(
-      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${stroke + 0.5}" stroke-linecap="${cap}"/>`,
+      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${style.barStroke + 0.5}" stroke-linecap="butt"/>`,
     )
     parts.push(
-      `<line data-part="bar" data-profile="${bar.profile ?? "bar"}" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${stroke}" stroke-linecap="${cap}"/>`,
+      `<line data-part="bar" data-profile="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`,
     )
   }
   for (const fit of model.fittings) {
+    if (fit.profile === "stabilizer") continue
     const p = at(fit.at, fit.wing)
     const w = fit.plate ? fit.size * 2.2 : fit.size
     const h = fit.plate ? fit.size * 1.15 : fit.size
@@ -866,6 +878,53 @@ function placeCrampedLabel(mid: P2, along: P2, horizontal: boolean, plate: { w: 
     }
   }
   return best
+}
+
+function stabilizerBody(a: P2, bend: P2, scale: number, metal: Metal, interior: P2): string {
+  const ux = bend.x - a.x
+  const uy = bend.y - a.y
+  const len = Math.hypot(ux, uy) || 1
+  const u = { x: ux / len, y: uy / len }
+  const left = { x: -u.y, y: u.x }
+  const into = (interior.x - bend.x) * left.x + (interior.y - bend.y) * left.y
+  const n = into >= 0 ? left : { x: -left.x, y: -left.y }
+  const leg = Math.max(len, 260 * scale)
+  const heel = { x: bend.x - u.x * leg, y: bend.y - u.y * leg }
+  const end = { x: bend.x + n.x * leg, y: bend.y + n.y * leg }
+  const half = Math.max(1.35, 8 * scale)
+  const outer = { x: u.x + n.x, y: u.y + n.y }
+  const ol = Math.hypot(outer.x, outer.y) || 1
+  const m = { x: outer.x / ol, y: outer.y / ol }
+  const miter = half * Math.SQRT2
+  const band = [
+    add2(heel, n, half),
+    { x: bend.x + m.x * miter, y: bend.y + m.y * miter },
+    add2(end, u, half),
+    add2(end, u, -half),
+    { x: bend.x - m.x * miter, y: bend.y - m.y * miter },
+    add2(heel, n, -half),
+  ]
+  const plate = 4.6
+  const thick = 2.4
+  const face = [
+    { x: end.x - u.x * plate, y: end.y - u.y * plate },
+    { x: end.x + n.x * thick - u.x * plate, y: end.y + n.y * thick - u.y * plate },
+    { x: end.x + n.x * thick + u.x * plate, y: end.y + n.y * thick + u.y * plate },
+    { x: end.x + u.x * plate, y: end.y + u.y * plate },
+  ]
+  return `${poly(band, metal.fill, metal.stroke, 0.2, `data-part="stabilizer" stroke-linejoin="miter" stroke-miterlimit="6"`)}
+    ${poly(face, metal.fill, metal.stroke, 0.2, `data-part="stabilizer" stroke-linejoin="miter"`)}`
+}
+
+function unit2(b: P2, a: P2): P2 {
+  const x = b.x - a.x
+  const y = b.y - a.y
+  const len = Math.hypot(x, y) || 1
+  return { x: x / len, y: y / len }
+}
+
+function add2(p: P2, d: P2, k: number): P2 {
+  return { x: p.x + d.x * k, y: p.y + d.y * k }
 }
 
 function poly(pts: P2[], fill: string, stroke: string, sw: number, extra = ""): string {

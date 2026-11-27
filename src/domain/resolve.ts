@@ -55,7 +55,7 @@ export type Model = {
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
   dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3; shelf?: boolean; beside?: "down"; wing?: "right" }[]
-  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right"; plate?: boolean }[]
+  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right"; plate?: boolean; profile?: "stabilizer" }[]
   extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string }[]
   towel: Seg | null
   mark449: V3 | null
@@ -172,7 +172,7 @@ function resolveL(sketch: Sketch): Model {
       const parts = stabilizerParts(host, h, perp, joint ?? (host.role === "return" ? { x: cornerX, y: 0 } : undefined))
       bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
       bars.push({ a: parts.bend, b: parts.armEnd, profile: "stabilizer" })
-      fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true })
+      fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
     }
   } else if ((mode === "wall_90" || mode === "wall_45") && ret) {
     const frontWallX = side === "left" ? frontSum : 0
@@ -208,8 +208,7 @@ function resolveL(sketch: Sketch): Model {
       z0(cornerX, depth, h + over),
     ])
   }
-  if (mode === "stabilizer" && bars[1]) walls.push(wallStub(bars[1].b.x, bars[1].b.y, h))
-  else if ((mode === "wall_90" || mode === "wall_45") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
+  if ((mode === "wall_90" || mode === "wall_45") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
 
   const dims: Model["dims"] = []
   cursor = 0
@@ -447,8 +446,7 @@ function resolveWalk(sketch: Sketch): Model {
     const parts = stabilizerParts(pane, h, { x: 0, y: 1 }, { x: wallX, y: 0 }, depth)
     bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
     bars.push({ a: parts.bend, b: parts.armEnd, profile: "stabilizer" })
-    fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true })
-    walls.push(wallStub(parts.armEnd.x, parts.armEnd.y + 24, h))
+    fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true, profile: "stabilizer" })
   } else if (mode === "along_180") {
     const depth = sketch.bar?.wall_distance ?? w
     const bz = h + (sketch.bar?.lift_drawing_mm ?? style.barLiftMm)
@@ -807,7 +805,7 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
         { a: parts.alongA, b: parts.bend, profile: "stabilizer" },
         { a: parts.bend, b: parts.armEnd, profile: "stabilizer" },
       ],
-      fittings: [{ at: parts.armEnd, size: style.wallFittingPaper, plate: true }],
+      fittings: [{ at: parts.armEnd, size: style.wallFittingPaper, plate: true, profile: "stabilizer" }],
       cornerJoint: null,
       wall: wallStub(parts.armEnd.x, parts.armEnd.y, h),
       label: { at: { x: (parts.alongA.x + parts.bend.x) / 2, y: 0, z: h + 70 }, text: "стабилизатор", dy: 4 },
