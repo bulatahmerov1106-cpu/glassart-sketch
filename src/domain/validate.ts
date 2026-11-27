@@ -43,7 +43,7 @@ export function validate(sketch: Sketch): Issue[] {
     if (!panel || panel.kind !== "fixed") errors.push({ code: "E-CFG", message: "У walk-in одна глухая панель." })
     pos("Ширина", panel?.width)
     const mode = sketch.bar?.mode
-    if (mode !== "wall_90" && mode !== "wall_45") errors.push({ code: "E-CFG", message: "У walk-in штанга 90° или 45°." })
+    if (mode !== "wall_90" && mode !== "wall_45" && mode !== "stabilizer") errors.push({ code: "E-CFG", message: "У walk-in штанга 90°, 45° или стабилизатор." })
     if (mode === "wall_90" || mode === "wall_45") pos("Глубина зоны", sketch.bar?.wall_distance)
   }
 

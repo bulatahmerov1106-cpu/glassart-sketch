@@ -579,7 +579,7 @@ function FormIcon({ id }: { id: Layout }) {
 }
 
 function barOptions(sketch: Sketch): [string, string][] {
-  if (sketch.layout === "walkin") return [["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"]]
+  if (sketch.layout === "walkin") return [["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"], ["stabilizer", "Стабилизатор"]]
   if (sketch.layout === "niche") {
     const hasFixed = sketch.front.panels.some((panel) => panel.kind === "fixed")
     return hasFixed

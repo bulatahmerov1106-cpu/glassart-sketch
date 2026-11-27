@@ -158,17 +158,22 @@ export function renderSheet(sketch: Sketch): string {
   for (const bar of model.bars) {
     const a = at(bar.a, bar.wing)
     const b = at(bar.b, bar.wing)
+    const stab = bar.profile === "stabilizer"
+    const stroke = stab ? 2.2 : style.barStroke
+    const cap = stab ? "square" : "butt"
     parts.push(
-      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${style.barStroke + 0.5}" stroke-linecap="butt"/>`,
+      `<line data-part="finish-edge" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.stroke}" stroke-width="${stroke + 0.5}" stroke-linecap="${cap}"/>`,
     )
     parts.push(
-      `<line data-part="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${style.barStroke}" stroke-linecap="butt"/>`,
+      `<line data-part="bar" data-profile="${bar.profile ?? "bar"}" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-az="${n(bar.a.z)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" data-bz="${n(bar.b.z)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${metal.fill}" stroke-width="${stroke}" stroke-linecap="${cap}"/>`,
     )
   }
   for (const fit of model.fittings) {
     const p = at(fit.at, fit.wing)
+    const w = fit.plate ? fit.size * 2.2 : fit.size
+    const h = fit.plate ? fit.size * 1.15 : fit.size
     parts.push(
-      `<rect data-part="fitting" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - fit.size / 2)}" y="${n(p.y - fit.size / 2)}" width="${fit.size}" height="${fit.size}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`,
+      `<rect data-part="fitting" data-plate="${fit.plate ? "1" : "0"}" data-x="${n(fit.at.x)}" data-y="${n(fit.at.y)}" data-z="${n(fit.at.z)}" x="${n(p.x - w / 2)}" y="${n(p.y - h / 2)}" width="${n(w)}" height="${n(h)}" fill="${metal.fill}" stroke="${metal.stroke}" stroke-width="0.22"/>`,
     )
   }
   if (model.cornerJoint) {

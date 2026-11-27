@@ -1,5 +1,6 @@
 import { cornerHandle, cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, slideHandle, style } from "@/config"
 import { nichePartial, trapezoidPartial, uPartial } from "@/domain/resolve-forms"
+import { outwardPerp, stabilizerParts } from "@/domain/stabilizer"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
 import type { HandleSpec, Panel, Sketch, Side } from "@/domain/types"
 
@@ -17,7 +18,7 @@ export type Pane = {
   labelAt: V3
 }
 
-export type Seg = { a: V3; b: V3; wing?: "right" }
+export type Seg = { a: V3; b: V3; wing?: "right"; profile?: "stabilizer" }
 
 export type Model = {
   /** −1: глубина влево-вверх, +1: вправо-вверх. */
@@ -54,7 +55,7 @@ export type Model = {
   altBottom: { kind: "101-A" | "101-2"; seg: Seg }[]
   seals: Seg[]
   dims: { a: V3; b: V3; text: string; offset: number; along?: number; avoidHinges?: boolean; avoid?: V3[]; clearRadius?: number; knobAt?: V3; shelf?: boolean; beside?: "down"; wing?: "right" }[]
-  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right" }[]
+  fittings: { at: V3; size: number; label?: string; labelAt?: "below" | "side"; wing?: "right"; plate?: boolean }[]
   extraLabels: { at: V3; text: string; dy?: number; lines?: string[]; paneId?: string }[]
   towel: Seg | null
   mark449: V3 | null
@@ -162,11 +163,16 @@ function resolveL(sketch: Sketch): Model {
       ?? panes.find((pane) => pane.kind === "fixed" && pane.role === "return")
     const beside = host ? panes.find((pane) => pane.kind === "door" && pane.role === host.role) : undefined
     if (host) {
-      const intoRoom: 1 | -1 = side === "left" ? 1 : -1
-      const bar = stabilizerFromFixed(host, beside, h, host.role === "return" ? { x: intoRoom * 160, y: 0 } : { x: 0, y: 160 })
-      bars.push(bar)
-      fittings.push({ at: bar.a, size: style.connectorPaper })
-      fittings.push({ at: bar.b, size: style.wallFittingPaper })
+      const joint = beside
+        ? { x: Math.abs(host.a.x - beside.b.x) < 1 || Math.abs(host.a.y - beside.b.y) < 1 ? host.a.x : host.b.x, y: host.role === "return" ? (Math.abs(host.a.y - beside.b.y) < 1 ? host.a.y : host.b.y) : 0 }
+        : undefined
+      const perp = host.role === "return"
+        ? outwardPerp(host, { x: side === "left" ? 200 : frontSum - 200, y: 80 })
+        : { x: 0, y: 1 }
+      const parts = stabilizerParts(host, h, perp, joint ?? (host.role === "return" ? { x: cornerX, y: 0 } : undefined))
+      bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
+      bars.push({ a: parts.bend, b: parts.armEnd, profile: "stabilizer" })
+      fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true })
     }
   } else if ((mode === "wall_90" || mode === "wall_45") && ret) {
     const frontWallX = side === "left" ? frontSum : 0
@@ -202,7 +208,8 @@ function resolveL(sketch: Sketch): Model {
       z0(cornerX, depth, h + over),
     ])
   }
-  if ((mode === "wall_90" || mode === "wall_45" || mode === "stabilizer") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
+  if (mode === "stabilizer" && bars[1]) walls.push(wallStub(bars[1].b.x, bars[1].b.y, h))
+  else if ((mode === "wall_90" || mode === "wall_45") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
 
   const dims: Model["dims"] = []
   cursor = 0
@@ -235,9 +242,11 @@ function resolveL(sketch: Sketch): Model {
   const extraLabels: Model["extraLabels"] = []
   const barName = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   if (barName && bars[0]) {
-    const at = mode === "along_180" && doorPane
-      ? z0((doorPane.a.x + doorPane.b.x) / 2, 0, bz)
-      : mid(bars[0].a, bars[0].b)
+    const at = mode === "stabilizer"
+      ? z0((bars[0].a.x + bars[0].b.x) / 2, (bars[0].a.y + bars[0].b.y) / 2, h + 78)
+      : mode === "along_180" && doorPane
+        ? z0((doorPane.a.x + doorPane.b.x) / 2, 0, bz)
+        : mid(bars[0].a, bars[0].b)
     extraLabels.push({ at, text: barName, dy: 6.4 })
   }
   if (sketch.handles) {
@@ -367,27 +376,6 @@ function braceOnReturn(mode: "wall_90" | "wall_45", cornerX: number, intoRoom: 1
   return { a: z0(cornerX, depth - reach, h), b: z0(cornerX + intoRoom * reach, depth, h) }
 }
 
-function stabilizerFromFixed(host: Pane, door: Pane | undefined, h: number, perp: { x: number; y: number }): Seg {
-  const axis = host.role === "return" ? "y" : "x"
-  const lo = Math.min(host.a[axis], host.b[axis])
-  const hi = Math.max(host.a[axis], host.b[axis])
-  let along = (lo + hi) / 2
-  if (door && host.role === door.role) {
-    const doorLo = Math.min(door.a[axis], door.b[axis])
-    const doorHi = Math.max(door.a[axis], door.b[axis])
-    const joint = Math.abs(hi - doorLo) < 1 ? hi : Math.abs(lo - doorHi) < 1 ? lo : null
-    if (joint != null) {
-      const intoFixed = joint === hi ? -1 : 1
-      const inset = Math.min(80, Math.max(40, (hi - lo) * 0.3))
-      along = Math.min(hi - 20, Math.max(lo + 20, joint + intoFixed * inset))
-    }
-  } else if (host.role === "return") {
-    along = lo + (hi - lo) * 0.45
-  }
-  const glass = axis === "x" ? z0(along, host.a.y, h) : z0(host.a.x, along, h)
-  return { a: glass, b: z0(glass.x + perp.x, glass.y + perp.y, h) }
-}
-
 function wallStub(x: number, y: number, h: number): V3[] {
   const half = 34
   return [
@@ -454,6 +442,12 @@ function resolveWalk(sketch: Sketch): Model {
       z0(freeX + 40, d, h + 40),
       z0(freeX - 40, d, h + 40),
     ])
+  } else if (mode === "stabilizer") {
+    const parts = stabilizerParts(pane, h, { x: 0, y: 1 }, { x: wallX, y: 0 })
+    bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
+    bars.push({ a: parts.bend, b: parts.armEnd, profile: "stabilizer" })
+    fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true })
+    walls.push(wallStub(parts.armEnd.x, parts.armEnd.y, h))
   } else if (mode === "wall_45") {
     const m = z0(wallLeft ? 0 : w, d, h)
     bars.push({ a: c, b: m })
@@ -477,7 +471,7 @@ function resolveWalk(sketch: Sketch): Model {
     bars,
     fittings,
     dims,
-    extraLabels: mode === "none" ? [] : [{ at: mid(bars[0].a, bars[0].b), text: "штанга", dy: 5 }],
+    extraLabels: mode === "none" ? [] : [{ at: mid(bars[0].a, bars[0].b), text: mode === "stabilizer" ? "стабилизатор" : "штанга", dy: 5 }],
   })
 }
 
@@ -795,17 +789,17 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
   }
   if (mode === "stabilizer") {
     const fixed = frontW / cornerSlide.fixedDivisor
-    const along = frontW - fixed + Math.min(80, fixed * 0.3)
-    const bar = { a: z0(along, 0, h), b: z0(along, 160, h) }
+    const host = { a: z0(frontW - fixed, 0, 0), b: z0(frontW, 0, 0), width: fixed }
+    const parts = stabilizerParts(host, h, { x: 0, y: 1 }, { x: frontW - fixed, y: 0 })
     return {
-      bars: [bar],
-      fittings: [
-        { at: bar.a, size: style.connectorPaper },
-        { at: bar.b, size: style.wallFittingPaper },
+      bars: [
+        { a: parts.alongA, b: parts.bend, profile: "stabilizer" },
+        { a: parts.bend, b: parts.armEnd, profile: "stabilizer" },
       ],
+      fittings: [{ at: parts.armEnd, size: style.wallFittingPaper, plate: true }],
       cornerJoint: null,
-      wall: wallStub(bar.b.x, bar.b.y, h),
-      label: { at: mid(bar.a, bar.b), text: "стабилизатор", dy: 6 },
+      wall: wallStub(parts.armEnd.x, parts.armEnd.y, h),
+      label: { at: { x: (parts.alongA.x + parts.bend.x) / 2, y: 0, z: h + 70 }, text: "стабилизатор", dy: 4 },
     }
   }
   return { bars: [], fittings: [], cornerJoint: null, wall: null, label: null }

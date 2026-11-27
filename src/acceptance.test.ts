@@ -690,12 +690,16 @@ test("штанга Г-образной: труба, 90°, 45° к стене, с
       assert.ok(Math.abs(Math.abs(bar.a.x - bar.b.x) - Math.abs(bar.a.y - bar.b.y)) < 1)
     }
     if (mode === "stabilizer") {
-      const bar = model.bars[0]
-      const length = Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y)
-      assert.ok(length < 250 && length > 100)
-      assert.ok(bar.a.y === 0 && bar.a.x > 600 && bar.a.x < 970)
-      assert.ok(bar.b.y > bar.a.y)
-      assert.ok(model.fittings.some((item) => item.at.x === bar.b.x && item.at.y === bar.b.y && item.size === 3))
+      const channel = model.bars[0]
+      const arm = model.bars[1]
+      assert.ok(channel && arm)
+      assert.ok(channel.a.y === 0 && channel.b.y === 0)
+      assert.ok(channel.a.x > 600 && channel.a.x < 970 && channel.b.x > 600 && channel.b.x < 970)
+      const along = Math.abs(channel.b.x - channel.a.x)
+      assert.ok(along >= 200 && along <= 310)
+      assert.ok(Math.abs((channel.b.x - channel.a.x) * (arm.b.x - arm.a.x) + (channel.b.y - channel.a.y) * (arm.b.y - arm.a.y)) < 1)
+      assert.ok(arm.b.y - Math.min(arm.a.y, channel.a.y) > 100)
+      assert.ok(model.fittings.some((item) => Math.abs(item.at.x - arm.b.x) < 1 && Math.abs(item.at.y - arm.b.y) < 1 && item.plate))
     }
   }
   const corner = structuredClone(exampleCorner900)
