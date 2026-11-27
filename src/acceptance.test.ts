@@ -745,6 +745,32 @@ test("вид сверху показывает штангу трубкой и у
   assert.match(stab, /стабилизатор/)
 })
 
+test("чертёж и врезка внутри рамки, подписи не наезжают на заголовок", () => {
+  const forms = [exampleNicheSide, exampleL970, exampleUCenter, exampleULeft, exampleTrapFull, exampleWalk, exampleCorner900]
+  const modes = ["none", "along_180", "wall_90", "wall_45", "stabilizer"] as const
+  const heights = [1900, 2400]
+  for (const base of forms) {
+    for (const mode of modes) {
+      if (base.layout === "slide_line") continue
+      for (const height of heights) {
+        const sketch = structuredClone(base)
+        sketch.height = height
+        sketch.bar = { ...sketch.bar, mode, wall_distance: sketch.bar?.wall_distance ?? 900 }
+        if (mode === "none") sketch.bar = { mode: "none" }
+        const svg = renderSheet(sketch)
+        const outside = outsideFrame(svg)
+        assert.deepEqual(outside, [], `${sketch.layout} ${mode} h${height}: ${outside.join("; ")}`)
+        const headerHits = labelsOnHeader(svg)
+        assert.deepEqual(headerHits, [], `${sketch.layout} ${mode} h${height} заголовок: ${headerHits.join("; ")}`)
+      }
+    }
+  }
+  const one = structuredClone(exampleCorner900)
+  one.corner = { ...one.corner, doors: 1, doorSide: "return" }
+  one.bar = { mode: "wall_90", wall_distance: 900 }
+  assert.deepEqual(outsideFrame(renderSheet(one)), [])
+})
+
 test("врезка вида сверху не пересекает размеры и штанга остаётся внутри", () => {
   const sheets = [
     { ...structuredClone(exampleNicheSide), bar: { mode: "wall_90" as const, wall_distance: 900 } },
@@ -772,6 +798,10 @@ test("врезка вида сверху не пересекает размер�
         assert.equal(insideEnclosure(point, enc.polygon, 1.5), true, `${sketch.layout} ${sketch.bar?.mode} ${point.x.toFixed(0)},${point.y.toFixed(0)}`)
       }
     }
+    const ink = planInkOutside(svg)
+    assert.deepEqual(ink, [], `${sketch.layout} ${sketch.bar?.mode} штрих: ${ink.join("; ")}`)
+    const crowded = planTextHits(svg)
+    assert.deepEqual(crowded, [], `${sketch.layout} ${sketch.bar?.mode} текст: ${crowded.join("; ")}`)
     if (sketch.bar?.mode === "wall_45" && sketch.layout === "niche") {
       const bar = model.bars.find((item) => item.profile === "tube")!
       const span = sketch.front.panels.reduce((sum, panel) => sum + panel.width, 0)
@@ -1071,6 +1101,148 @@ function insideDoor(point: { x: number; y: number }, doors: { a: { x: number; y:
     const hi = Math.max(door.a[axis], door.b[axis])
     return point[axis] > lo + 1 && point[axis] < hi - 1 && Math.abs(point[cross] - door.a[cross]) < 2
   })
+}
+
+function outsideFrame(svg: string): string[] {
+  const limit = { x: 8.2, y: 8.2, r: 201.8, b: 288.8 }
+  const hits: string[] = []
+  const out = (x: number, y: number, name: string) => {
+    if (x < limit.x || x > limit.r || y < limit.y || y > limit.b) hits.push(name)
+  }
+  for (const item of labeledBoxes(svg)) {
+    out(item.x, item.y, item.text)
+    out(item.x + item.w, item.y + item.h, item.text)
+  }
+  for (const line of svg.matchAll(/<line\b([^>]*)\/>/g)) {
+    if (!line[1].includes("data-part=")) continue
+    out(numAttr(line[1], "x1"), numAttr(line[1], "y1"), "линия")
+    out(numAttr(line[1], "x2"), numAttr(line[1], "y2"), "линия")
+  }
+  for (const poly of svg.matchAll(/<(?:polygon|polyline)\b([^>]*)\/>/g)) {
+    for (const pair of (/points="([^"]+)"/.exec(poly[1])?.[1] ?? "").trim().split(/\s+/)) {
+      const [x, y] = pair.split(",").map(Number)
+      if (Number.isFinite(x)) out(x, y, "контур")
+    }
+  }
+  return [...new Set(hits)].slice(0, 6)
+}
+
+function labelsOnHeader(svg: string): string[] {
+  const boxes = labeledBoxes(svg)
+  const header = boxes.filter((item) => item.header && !item.plan)
+  const hits: string[] = []
+  for (const label of boxes) {
+    if (label.header) continue
+    if (header.some((item) => boxesMeet(label, item))) hits.push(label.text)
+  }
+  return hits
+}
+
+function planInkOutside(svg: string): string[] {
+  const room = pointsOf(svg, "room")
+  if (room.length < 3) return []
+  const hits: string[] = []
+  for (const line of svg.matchAll(/<line\b([^>]*data-plan="bar"[^>]*)\/>/g)) {
+    const attrs = line[1]
+    const a = { x: numAttr(attrs, "x1"), y: numAttr(attrs, "y1") }
+    const b = { x: numAttr(attrs, "x2"), y: numAttr(attrs, "y2") }
+    const half = numAttr(attrs, "data-stroke") / 2
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len = Math.hypot(dx, dy) || 1
+    const nx = -dy / len
+    const ny = dx / len
+    for (let step = 0; step <= 10; step++) {
+      const t = step / 10
+      const c = { x: a.x + dx * t, y: a.y + dy * t }
+      for (const side of [-1, 0, 1]) {
+        const point = { x: c.x + nx * half * side, y: c.y + ny * half * side }
+        if (!pointInside(point, room, 0.2)) hits.push(`${point.x.toFixed(1)},${point.y.toFixed(1)}`)
+      }
+    }
+  }
+  return hits.slice(0, 4)
+}
+
+function planTextHits(svg: string): string[] {
+  const labels = labeledBoxes(svg).filter((item) => item.plan)
+  const hits: string[] = []
+  for (let i = 0; i < labels.length; i++) {
+    for (let j = i + 1; j < labels.length; j++) {
+      if (boxesMeet(labels[i], labels[j])) hits.push(`${labels[i].text}×${labels[j].text}`)
+    }
+  }
+  const walls = polygonsOfAttr(svg, "plan")
+  for (const label of labels) {
+    if (walls.some((poly) => boxHitsPoly(label, poly))) hits.push(`${label.text}×стена`)
+    for (const line of svg.matchAll(/<line\b([^>]*data-plan="bar"[^>]*)\/>/g)) {
+      const half = numAttr(line[1], "data-stroke") / 2 + 0.3
+      if (segmentNearBox(numAttr(line[1], "x1"), numAttr(line[1], "y1"), numAttr(line[1], "x2"), numAttr(line[1], "y2"), label, half)) {
+        hits.push(`${label.text}×трубка`)
+      }
+    }
+  }
+  return [...new Set(hits)].slice(0, 6)
+}
+
+function pointsOf(svg: string, plan: string): { x: number; y: number }[] {
+  const match = new RegExp(`<polygon\\b([^>]*data-plan="${plan}"[^>]*)\\/>`).exec(svg)
+  if (!match) return []
+  return (/points="([^"]+)"/.exec(match[1])?.[1] ?? "").trim().split(/\s+/).map((pair) => {
+    const [x, y] = pair.split(",").map(Number)
+    return { x, y }
+  })
+}
+
+function polygonsOfAttr(svg: string, part: string): { x: number; y: number }[][] {
+  const found = []
+  for (const match of svg.matchAll(/<polygon\b([^>]*)\/>/g)) {
+    if (!match[1].includes(`data-part="${part}"`) || match[1].includes('data-plan="room"')) continue
+    if (!/fill="(?!none)/.test(match[1]) && !match[1].includes("url(#hatch)")) continue
+    const raw = /points="([^"]+)"/.exec(match[1])?.[1] ?? ""
+    if (!raw) continue
+    found.push(raw.trim().split(/\s+/).map((pair) => {
+      const [x, y] = pair.split(",").map(Number)
+      return { x, y }
+    }))
+  }
+  return found
+}
+
+function pointInside(point: { x: number; y: number }, poly: { x: number; y: number }[], eps: number): boolean {
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len2 = dx * dx + dy * dy || 1
+    const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2))
+    if (Math.hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t)) <= eps) return true
+  }
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]
+    const b = poly[j]
+    const cross = (a.y > point.y) !== (b.y > point.y) && point.x < ((b.x - a.x) * (point.y - a.y)) / ((b.y - a.y) || 1e-9) + a.x
+    if (cross) inside = !inside
+  }
+  return inside
+}
+
+function boxHitsPoly(box: { x: number; y: number; w: number; h: number }, poly: { x: number; y: number }[]): boolean {
+  const corners = [
+    { x: box.x, y: box.y },
+    { x: box.x + box.w, y: box.y },
+    { x: box.x + box.w, y: box.y + box.h },
+    { x: box.x, y: box.y + box.h },
+  ]
+  if (corners.some((point) => pointInside(point, poly, 0))) return true
+  return poly.some((point) => point.x >= box.x && point.x <= box.x + box.w && point.y >= box.y && point.y <= box.y + box.h)
+}
+
+function segmentNearBox(x1: number, y1: number, x2: number, y2: number, box: { x: number; y: number; w: number; h: number }, pad: number): boolean {
+  const grown = { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 }
+  return segmentMeetsBox(x1, y1, x2, y2, grown)
 }
 
 function planHitsDrawing(svg: string): string[] {

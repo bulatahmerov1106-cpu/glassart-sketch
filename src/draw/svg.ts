@@ -19,7 +19,9 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
   const minY = Math.min(...projected.map((p) => p.y))
   const maxY = Math.max(...projected.map((p) => p.y))
   const hasPlan = sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45" || sketch.bar?.mode === "stabilizer"
-  const area = { x0: 32, y0: 36 + lift, x1: sheet.widthMm - 32, y1: 242 }
+  const area = hasPlan
+    ? { x0: 28, y0: 88 + lift, x1: sheet.widthMm - 28, y1: 242 }
+    : { x0: 32, y0: 36 + lift, x1: sheet.widthMm - 32, y1: 248 }
   const scale = chooseScale(sketch, maxX - minX, maxY - minY, area.x1 - area.x0, area.y1 - area.y0)
   const ox = (area.x0 + area.x1) / 2 - (scale * (minX + maxX)) / 2
   const oy = (area.y0 + area.y1) / 2 - (scale * (minY + maxY)) / 2
@@ -269,9 +271,10 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
     const projectLabel = extra.wing === "right" ? svgR : svgP
     const p = projectLabel(extra.at)
     const away = p.x < sheet.widthMm / 2 ? -1 : 1
+    const belowHeader = p.y < 42
     const preferred = extra.leader
-      ? { x: p.x + away * 14, y: p.y - (extra.dy ?? 14) }
-      : { x: p.x, y: p.y - (extra.dy ?? 0) }
+      ? { x: p.x + away * 14, y: belowHeader ? p.y + 16 : p.y - (extra.dy ?? 14) }
+      : { x: p.x, y: belowHeader ? p.y + 12 : p.y - (extra.dy ?? 0) }
     const lines = extra.lines?.length ? extra.lines : [extra.text]
     const glass = extra.paneId ? polygonById(parts, extra.paneId) : null
     const placed = placeCaption(preferred, lines, glass, parts)
@@ -284,11 +287,11 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
       ? `data-part="handle-label" data-id="${extra.paneId}"`
       : `data-part="label"`))
   }
-  if (hasPlan && lift === 0) {
+  if (hasPlan && lift < 70) {
     const bottom = contentBottom(parts.join("\n"))
-    if (bottom > 228) return renderSheet(sketch, 42)
+    if (bottom > planBandTop - 3) return renderSheet(sketch, Math.min(70, lift + Math.max(10, bottom - (planBandTop - 8))))
   }
-  const top = hasPlan ? topView(sketch, model, contentBottom(parts.join("\n")) + 6) : ""
+  const top = hasPlan ? topView(sketch, model, planBandTop) : ""
   if (top) parts.push(top)
 
   return `<svg xmlns="http://www.w3.org/2000/svg" data-part="sheet" data-layout="${sketch.layout}" viewBox="0 0 ${sheet.widthMm} ${sheet.heightMm}" width="100%" height="100%" font-family="Liberation Sans, Arial, sans-serif">
@@ -307,12 +310,13 @@ export function renderSheet(sketch: Sketch, lift = 0): string {
 }
 
 function chooseScale(sketch: Sketch, worldW: number, worldH: number, availW: number, availH: number): number {
-  const given = sketch.sheet?.scale
-  if (typeof given === "number" && given > 0) return 1 / given
   const fit = Math.min(availW / Math.max(worldW, 1), availH / Math.max(worldH, 1))
+  const given = sketch.sheet?.scale
+  if (typeof given === "number" && given > 0 && 1 / given <= fit * 1.001) return 1 / given
   const denom = 1 / fit
-  const picked = scaleSeries.find((item) => item >= denom - 0.05) ?? scaleSeries[scaleSeries.length - 1]
-  return 1 / picked
+  const picked = scaleSeries.find((item) => item >= denom - 0.05)
+  const scale = picked ? 1 / picked : fit
+  return scale > fit * 1.02 ? fit : scale
 }
 
 function raw(p: V3, depthSign: -1 | 1): P2 {
@@ -389,7 +393,7 @@ function planView(sketch: Sketch): string {
   const maxX = Math.max(...world.map((p) => p.x))
   const minY = Math.min(...world.map((p) => p.y))
   const maxY = Math.max(...world.map((p) => p.y))
-  const box = { x: 12, y: 258, w: 64, h: 24 }
+  const box = { x: 16, y: 214, w: 64, h: 26 }
   const scale = Math.min(box.w / Math.max(maxX - minX, 1), box.h / Math.max(maxY - minY, 1))
   const ox = box.x + (box.w - (maxX - minX) * scale) / 2 - minX * scale
   const oy = box.y + box.h - (0 - minY) * scale
@@ -407,6 +411,9 @@ function planView(sketch: Sketch): string {
     ${text(paper[2].x - 8, paper[2].y + 3.4, "135°", 6.4, style.accent2, `data-role="header"`)}
   </g>`
 }
+
+const planBandTop = 234
+const planBandBottom = 286
 
 function contentBottom(markup: string): number {
   let bottom = 0
@@ -440,21 +447,20 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
   const maxY = Math.max(...cloud.map((p) => p.y))
   const spanX = Math.max(maxX - minX, 1)
   const spanY = Math.max(maxY - minY, 1)
-  const band = { x: 10, y: planTop, w: sheet.widthMm - 20 }
-  const availH = Math.max(40, 290 - band.y)
+  const band = { x: 12, y: planTop, w: sheet.widthMm - 24, h: planBandBottom - planTop }
   const label = 9
-  const pad = 8
-  const scale = Math.min((band.w - pad * 2) / spanX, (availH - pad * 2) / spanY)
+  const padX = 16
+  const padY = 12
+  const scale = Math.min((band.w - padX * 2) / spanX, (band.h - padY * 2) / spanY)
   const usedW = spanX * scale
-  const usedH = spanY * scale
   const frame = {
-    x: band.x + (band.w - (usedW + pad * 2)) / 2,
+    x: band.x,
     y: band.y,
-    w: usedW + pad * 2,
-    h: usedH + pad * 2,
+    w: band.w,
+    h: band.h,
   }
-  const ox = frame.x + pad - minX * scale
-  const oy = frame.y + frame.h - pad + minY * scale
+  const ox = frame.x + (frame.w - usedW) / 2 - minX * scale
+  const oy = frame.y + frame.h - padY + minY * scale
   const map = (p: { x: number; y: number }) => ({ x: ox + p.x * scale, y: oy - p.y * scale })
   const bits: string[] = []
   bits.push(`<rect data-part="plan" data-plan="frame" x="${n(frame.x)}" y="${n(frame.y)}" width="${n(frame.w)}" height="${n(frame.h)}" fill="#FBF9F4" stroke="${style.frameColor}" stroke-width="0.35"/>`)
@@ -477,40 +483,42 @@ function topView(sketch: Sketch, model: Model, planTop = 228): string {
     const b = map(seg.b)
     bits.push(`<line data-part="plan" data-plan="glass" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="${style.edge}" stroke-width="0.9"/>`)
   }
-  const inside = map({ x: minX + spanX * 0.5, y: minY + spanY * 0.62 })
+  const room = enc.polygon.map(map)
+  bits.push(`<polygon data-part="plan" data-plan="room" points="${room.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" fill="none" stroke="none"/>`)
+  const inside = map({ x: minX + spanX * 0.5, y: minY + spanY * 0.45 })
   bits.push(text(frame.x + frame.w / 2, frame.y + frame.h - 4.2, "стекло", label, style.frameColor, `data-role="header" data-part="plan"`))
-  bits.push(text(frame.x + 11, frame.y + 14, "стена", label, style.muted, `data-role="header" data-part="plan"`))
-  bits.push(text(inside.x, inside.y, "внутри", label, style.muted, `data-role="header" data-part="plan"`))
+  bits.push(text(frame.x + 13, frame.y + 11, "стена", label, style.muted, `data-role="header" data-part="plan"`))
+  bits.push(text(frame.x + 16, frame.y + frame.h * 0.62, "внутри", label, style.muted, `data-role="header" data-part="plan"`))
   for (const bar of bars) {
-    const a = map({ x: bar.a.x, y: bar.a.y })
-    const b = map({ x: bar.b.x, y: bar.b.y })
-    const width = bar.profile === "stabilizer" ? 1.8 : 1.6
-    bits.push(`<line data-part="plan" data-plan="bar" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#8E99A4" stroke-width="${width + 0.7}" stroke-linecap="butt"/>`)
-    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(b.x)}" y2="${n(b.y)}" stroke="#E7EDF1" stroke-width="${n(width * 0.35)}" stroke-linecap="butt"/>`)
+    const rawA = map({ x: bar.a.x, y: bar.a.y })
+    const rawB = map({ x: bar.b.x, y: bar.b.y })
+    const width = bar.profile === "stabilizer" ? 1.8 : 2.1
+    const drawn = containedStroke(rawA, rawB, width / 2 + 0.2, room)
+    bits.push(`<line data-part="plan" data-plan="bar" data-stroke="${n(width)}" data-ax="${n(bar.a.x)}" data-ay="${n(bar.a.y)}" data-bx="${n(bar.b.x)}" data-by="${n(bar.b.y)}" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#8E99A4" stroke-width="${n(width)}" stroke-linecap="butt"/>`)
+    bits.push(`<line data-part="plan" x1="${n(drawn.a.x)}" y1="${n(drawn.a.y)}" x2="${n(drawn.b.x)}" y2="${n(drawn.b.y)}" stroke="#F4F7F9" stroke-width="${n(width * 0.28)}" stroke-linecap="butt"/>`)
   }
   const sample = bars.find((bar) => bar.profile === "tube")
   if (sample && (mode === "wall_90" || mode === "wall_45")) {
     const length = Math.round(Math.hypot(sample.b.x - sample.a.x, sample.b.y - sample.a.y))
-    const a = map({ x: sample.a.x, y: sample.a.y })
-    const b = map({ x: sample.b.x, y: sample.b.y })
-    const inward = inwardPaper(a, b, inside)
-    const normal = { x: -inward.x, y: -inward.y }
-    const gap = 7
-    const da = { x: a.x + normal.x * gap, y: a.y + normal.y * gap }
-    const db = { x: b.x + normal.x * gap, y: b.y + normal.y * gap }
-    bits.push(`<line data-part="plan" data-plan="length" x1="${n(da.x)}" y1="${n(da.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.28"/>`)
-    bits.push(`<line data-part="plan" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(da.x)}" y2="${n(da.y)}" stroke="${style.dim}" stroke-width="0.22"/>`)
-    bits.push(`<line data-part="plan" x1="${n(b.x)}" y1="${n(b.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.22"/>`)
+    const rawA = map({ x: sample.a.x, y: sample.a.y })
+    const rawB = map({ x: sample.b.x, y: sample.b.y })
+    const drawn = shrinkInside(rawA, rawB, 1.2, room)
+    const toward = inwardPaper(drawn.a, drawn.b, inside)
+    const gap = 9
+    const da = { x: drawn.a.x + toward.x * gap, y: drawn.a.y + toward.y * gap }
+    const db = { x: drawn.b.x + toward.x * gap, y: drawn.b.y + toward.y * gap }
+    bits.push(`<line data-part="plan" data-plan="length" x1="${n(da.x)}" y1="${n(da.y)}" x2="${n(db.x)}" y2="${n(db.y)}" stroke="${style.dim}" stroke-width="0.32"/>`)
     bits.push(text((da.x + db.x) / 2, (da.y + db.y) / 2, String(length), label, style.dim, `data-role="header" data-part="plan"`))
-    const origin = mode === "wall_90" ? a : b
+    const origin = mode === "wall_90" ? drawn.a : drawn.b
     const from = mapDir(mode === "wall_90"
       ? unit({ x: -(sample.b.y - sample.a.y), y: sample.b.x - sample.a.x })
       : wallDirection(sample, walls))
     const to = mapDir(mode === "wall_90"
       ? unit({ x: sample.b.x - sample.a.x, y: sample.b.y - sample.a.y })
       : unit({ x: sample.a.x - sample.b.x, y: sample.a.y - sample.b.y }))
-    bits.push(`<path data-part="plan" d="${arcPath(origin, from, to, 7)}" fill="none" stroke="${style.frameColor}" stroke-width="0.32"/>`)
-    bits.push(text(origin.x + (from.x + to.x) * 6, origin.y + (from.y + to.y) * 6, mode === "wall_90" ? "90°" : "45°", label, style.frameColor, `data-role="header" data-part="plan"`))
+    const radius = 5.5
+    bits.push(`<path data-part="plan" d="${arcPath(origin, from, to, radius)}" fill="none" stroke="${style.frameColor}" stroke-width="0.32"/>`)
+    bits.push(text(origin.x + toward.x * 14, origin.y + toward.y * 14, mode === "wall_90" ? "90°" : "45°", label, style.frameColor, `data-role="header" data-part="plan"`))
   }
   return `<g data-part="plan">${bits.join("")}</g>`
 }
@@ -568,6 +576,70 @@ function offsetBand(a: P2, b: P2, outward: { x: number; y: number }, width: numb
     { x: b.x + nx * width, y: b.y + ny * width },
     { x: a.x + nx * width, y: a.y + ny * width },
   ]
+}
+
+function containedStroke(a: P2, b: P2, half: number, room: P2[]): { a: P2; b: P2 } {
+  const dir = unit({ x: b.x - a.x, y: b.y - a.y })
+  const normal = { x: -dir.y, y: dir.x }
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+  const side = (sign: number) => ({ x: mid.x + normal.x * sign * (half + 0.4), y: mid.y + normal.y * sign * (half + 0.4) })
+  const leftIn = pointInRing(side(1), room, 0)
+  const rightIn = pointInRing(side(-1), room, 0)
+  const shifted = leftIn && rightIn
+    ? { a, b }
+    : {
+        a: add(a, normal, (leftIn ? 1 : -1) * half),
+        b: add(b, normal, (leftIn ? 1 : -1) * half),
+      }
+  return shrinkInside(shifted.a, shifted.b, half, room)
+}
+
+function shrinkInside(a: P2, b: P2, half: number, room: P2[]): { a: P2; b: P2 } {
+  const dir = unit({ x: b.x - a.x, y: b.y - a.y })
+  const len = Math.hypot(b.x - a.x, b.y - a.y)
+  const normal = { x: -dir.y, y: dir.x }
+  const fits = (t0: number, t1: number) => {
+    const p0 = { x: a.x + dir.x * len * t0, y: a.y + dir.y * len * t0 }
+    const p1 = { x: a.x + dir.x * len * t1, y: a.y + dir.y * len * t1 }
+    const samples = [p0, p1, add(p0, normal, half), add(p0, normal, -half), add(p1, normal, half), add(p1, normal, -half)]
+    return samples.every((point) => pointInRing(point, room, 0.05))
+  }
+  let t0 = 0
+  let t1 = 1
+  if (!fits(t0, t1)) {
+    for (let step = 0; step < 24 && !fits(t0, t1); step++) {
+      t0 += 0.012
+      t1 -= 0.012
+    }
+  }
+  return {
+    a: { x: a.x + dir.x * len * t0, y: a.y + dir.y * len * t0 },
+    b: { x: a.x + dir.x * len * t1, y: a.y + dir.y * len * t1 },
+  }
+}
+
+function add(p: P2, dir: { x: number; y: number }, dist: number): P2 {
+  return { x: p.x + dir.x * dist, y: p.y + dir.y * dist }
+}
+
+function pointInRing(point: P2, poly: P2[], eps: number): boolean {
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const len2 = dx * dx + dy * dy || 1
+    const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2))
+    if (Math.hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t)) <= eps) return true
+  }
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]
+    const b = poly[j]
+    const cross = (a.y > point.y) !== (b.y > point.y) && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y || 1e-9) + a.x
+    if (cross) inside = !inside
+  }
+  return inside
 }
 
 function inwardPaper(a: P2, b: P2, inside: P2): { x: number; y: number } {

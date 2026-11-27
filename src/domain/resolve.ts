@@ -534,7 +534,7 @@ function resolveWalk(sketch: Sketch): Model {
     { a: z0(wallLeft ? w : 0, 0, 0), b: z0(wallLeft ? w : 0, 0, h), text: String(h), offset: wallLeft ? -14 : 14 },
   ]
   if (mode === "wall_90" || mode === "wall_45") {
-    dims.push({ a: bars[0].a, b: bars[0].b, text: String(Math.round(dist(bars[0].a, bars[0].b))), offset: 8 })
+    dims.push({ a: bars[0].a, b: bars[0].b, text: String(Math.round(dist(bars[0].a, bars[0].b))), offset: 22 })
   }
   const wallFaces: WallFace[] = mode === "stabilizer"
     ? [{ points: innerFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h) }]

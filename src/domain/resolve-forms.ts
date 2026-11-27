@@ -187,7 +187,7 @@ export function nichePartial(sketch: Sketch): Part {
         fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, profile: "flange" })
       } else {
         const run = Math.abs(x - wallX)
-        const bar: Seg = { a: z0(x, 0, h), b: z0(wallX, run, h - 18), profile: "tube", angle: 45 }
+        const bar: Seg = { a: z0(x, 0, h), b: z0(wallX, run, h), profile: "tube", angle: 45 }
         bars.push(bar)
         fittings.push({ at: bar.a, size: style.connectorPaper, profile: "flange" }, { at: bar.b, size: style.wallFittingPaper, profile: "flange" })
       }
@@ -215,7 +215,7 @@ export function nichePartial(sketch: Sketch): Part {
     for (const bar of bars) {
       if (bar.profile !== "tube") continue
       const wallX = Math.abs(bar.b.x) < 1 ? 0 : total
-      wallFaces.push({ points: innerFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h, Math.max(bar.b.y, 80), 40) })
+      wallFaces.push({ points: innerFace({ x: wallX, y: 0 }, { x: 0, y: 1 }, h, Math.max(bar.b.y, 80), 70) })
     }
   } else if (mode === "stabilizer") {
     for (const wallX of [0, total]) {
