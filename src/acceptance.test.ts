@@ -23,6 +23,7 @@ import { applyNicheScheme, applyUScheme, scaleNiche } from "./domain/schemes"
 import { sideDepth } from "./domain/resolve-forms"
 import { parseMillimetres } from "./domain/millimetres"
 import { parseSketch } from "./domain/parse"
+import { enclosureOf, insideEnclosure } from "./domain/enclosure"
 import { cornerSideGlass, resolve, slidingGlassWidth, slidingOverall } from "./domain/resolve"
 import { STEPS } from "./domain/steps"
 import { validate, warnings } from "./domain/validate"
@@ -747,6 +748,40 @@ test("штанга и стабилизатор не крепятся к двер
   }
 })
 
+test("крепления внутри контура душевой и не на двери", () => {
+  const samples = [
+    exampleL970,
+    exampleLMirror,
+    exampleWalk,
+    exampleNicheSide,
+    exampleNicheCenter,
+    exampleUCenter,
+    exampleULeft,
+    exampleTrapFull,
+    exampleTrapSplit,
+    exampleCorner900,
+  ]
+  const modes = ["none", "along_180", "wall_90", "wall_45", "stabilizer"] as const
+  for (const base of samples) {
+    for (const mode of modes) {
+      if (base.layout === "niche" && mode !== "none" && !base.front.panels.some((panel) => panel.kind === "fixed")) continue
+      const sketch = structuredClone(base)
+      sketch.bar = { ...sketch.bar, mode, wall_distance: sketch.bar?.wall_distance ?? 400 }
+      const model = resolve(sketch)
+      const { polygon } = enclosureOf(sketch)
+      const doors = model.panes.filter((pane) => pane.kind === "door" || pane.kind === "sliding")
+      const points = [
+        ...model.bars.flatMap((bar) => [bar.a, bar.b]),
+        ...model.fittings.filter((fit) => fit.plate || fit.label || fit.size <= 3.05).map((fit) => fit.at),
+      ]
+      for (const point of points) {
+        assert.ok(insideEnclosure(point, polygon), `${base.layout} ${mode} снаружи ${point.x.toFixed(0)},${point.y.toFixed(0)}`)
+        assert.equal(insideDoor(point, doors), false, `${base.layout} ${mode} на двери`)
+      }
+    }
+  }
+})
+
 test("эталон Г 970 держит дверь 600, глухую 370 и две петли при любой штанге", () => {
   for (const mode of ["none", "along_180", "wall_90", "wall_45", "stabilizer"] as const) {
     const sketch = structuredClone(exampleL970)
@@ -883,7 +918,7 @@ test("новые формы: петли по правилу, на дверь н�
   assert.match(renderSheet(exampleCorner900), /Раздвижная Г-образная\s+·\s+900×900×2000/)
 })
 
-function insideDoor(point: { x: number; y: number; z: number }, doors: { a: { x: number; y: number }; b: { x: number; y: number }; role: string }[]): boolean {
+function insideDoor(point: { x: number; y: number }, doors: { a: { x: number; y: number }; b: { x: number; y: number }; role: string }[]): boolean {
   return doors.some((door) => {
     const axis = door.role === "front" ? "x" : "y"
     const cross = door.role === "front" ? "y" : "x"

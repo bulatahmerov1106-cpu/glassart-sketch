@@ -478,7 +478,7 @@ function HardwareStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChang
           />
         </Field>
       )}
-      {(sketch.layout === "L" || sketch.layout === "corner_slide" || sketch.layout === "niche") && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45") && (
+      {sketch.layout !== "slide_line" && (sketch.bar?.mode === "wall_90" || sketch.bar?.mode === "wall_45" || sketch.layout === "walkin" && (sketch.bar?.mode === "along_180" || sketch.bar?.mode === "stabilizer")) && (
         <MmField label="Вылет до стены, мм" value={sketch.bar?.wall_distance ?? 400} onEditing={onEditing} onChange={(wall_distance) => onChange({ ...sketch, bar: { ...sketch.bar, mode: sketch.bar?.mode ?? "wall_90", wall_distance } })} />
       )}
       {sketch.layout === "slide_line" && sketch.slide && (
@@ -578,17 +578,18 @@ function FormIcon({ id }: { id: Layout }) {
   )
 }
 
+const barChoices: [string, string][] = [
+  ["none", "Нет"],
+  ["along_180", "Штанга во всю длину"],
+  ["wall_90", "Штанга 90°"],
+  ["wall_45", "Штанга 45°"],
+  ["stabilizer", "Стабилизатор"],
+]
+
 function barOptions(sketch: Sketch): [string, string][] {
-  if (sketch.layout === "walkin") return [["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"], ["stabilizer", "Стабилизатор"]]
-  if (sketch.layout === "niche") {
-    const hasFixed = sketch.front.panels.some((panel) => panel.kind === "fixed")
-    return hasFixed
-      ? [["none", "Нет"], ["wall_90", "90° к задней стене"], ["wall_45", "45° к стене"], ["stabilizer", "Стабилизатор"]]
-      : [["none", "Нет"]]
-  }
-  if (sketch.layout === "U") return [["none", "Нет"], ["along_180", "Труба по периметру"], ["wall_90", "90° с каждой стороны"], ["stabilizer", "Стабилизатор"]]
-  if (sketch.layout === "trapezoid") return [["none", "Нет"], ["wall_90", "К стене от глухой"], ["stabilizer", "Стабилизатор"]]
-  return [["along_180", "Труба по периметру"], ["wall_90", "Штанга 90°"], ["wall_45", "Штанга 45°"], ["stabilizer", "Стабилизатор"], ["none", "Нет"]]
+  if (sketch.layout === "slide_line") return []
+  if (sketch.layout === "niche" && !sketch.front.panels.some((panel) => panel.kind === "fixed")) return [["none", "Нет"]]
+  return barChoices
 }
 
 function scaleFrontLike<T extends string>(sketch: Sketch, total: number, apply: (sketch: Sketch, scheme: T) => Sketch, scheme: T): Sketch {

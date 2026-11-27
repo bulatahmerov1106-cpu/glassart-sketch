@@ -43,8 +43,10 @@ export function validate(sketch: Sketch): Issue[] {
     if (!panel || panel.kind !== "fixed") errors.push({ code: "E-CFG", message: "У walk-in одна глухая панель." })
     pos("Ширина", panel?.width)
     const mode = sketch.bar?.mode
-    if (mode !== "wall_90" && mode !== "wall_45" && mode !== "stabilizer") errors.push({ code: "E-CFG", message: "У walk-in штанга 90°, 45° или стабилизатор." })
-    if (mode === "wall_90" || mode === "wall_45") pos("Глубина зоны", sketch.bar?.wall_distance)
+    if (mode && !["none", "wall_90", "wall_45", "along_180", "stabilizer"].includes(mode)) {
+      errors.push({ code: "E-CFG", message: "Неизвестный режим штанги." })
+    }
+    if (mode === "wall_90" || mode === "wall_45" || mode === "along_180" || mode === "stabilizer") pos("Глубина зоны", sketch.bar?.wall_distance)
   }
 
   if (sketch.layout === "slide_line") {
@@ -87,14 +89,10 @@ export function validate(sketch: Sketch): Issue[] {
     if (sketch.layout === "U") {
       pos("Глубина слева", sketch.return?.panels[0]?.width)
       pos("Глубина справа", sketch.right?.panels[0]?.width)
-      if (sketch.bar?.mode === "wall_45") errors.push({ code: "E-CFG", message: "У П-образной штанга 45° не ставится." })
     }
     if (sketch.layout === "trapezoid") {
       pos("Вдоль левой стены", sketch.trapezoid?.leftAlong)
       pos("Вдоль правой стены", sketch.trapezoid?.rightAlong)
-    }
-    if (sketch.layout === "niche" && sketch.bar?.mode === "along_180") {
-      errors.push({ code: "E-CFG", message: "У прямой в нише труба по периметру не ставится." })
     }
     if (sketch.layout === "niche" && sketch.bar?.mode && sketch.bar.mode !== "none" && !sketch.front.panels.some((panel) => panel.kind === "fixed")) {
       errors.push({ code: "E-CFG", message: "На дверь ничего не крепится. Добавьте глухое, чтобы поставить штангу." })

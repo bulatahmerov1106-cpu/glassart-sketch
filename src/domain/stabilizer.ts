@@ -10,6 +10,7 @@ export function stabilizerParts(
   h: number,
   perp: { x: number; y: number },
   awayFrom?: { x: number; y: number },
+  armMm = stabilizerArmMm,
 ): { alongA: P; bend: P; armEnd: P } {
   const len = Math.hypot(host.b.x - host.a.x, host.b.y - host.a.y) || host.width || 1
   const ux = (host.b.x - host.a.x) / len
@@ -26,15 +27,15 @@ export function stabilizerParts(
   const alongA = at(startDist)
   const arm = Math.hypot(perp.x, perp.y) || 1
   const armEnd = {
-    x: bend.x + (perp.x / arm) * stabilizerArmMm,
-    y: bend.y + (perp.y / arm) * stabilizerArmMm,
+    x: bend.x + (perp.x / arm) * armMm,
+    y: bend.y + (perp.y / arm) * armMm,
     z: bend.z,
   }
   return { alongA, bend, armEnd }
 }
 
-/** Перпендикуляр от боковой панели наружу, к стене за стеклом. */
-export function outwardPerp(host: { a: P; b: P; width: number }, interior: { x: number; y: number }): { x: number; y: number } {
+/** Перпендикуляр от стекла внутрь душевой. */
+export function inwardPerp(host: { a: P; b: P; width: number }, interior: { x: number; y: number }): { x: number; y: number } {
   const len = host.width || Math.hypot(host.b.x - host.a.x, host.b.y - host.a.y) || 1
   const ux = (host.b.x - host.a.x) / len
   const uy = (host.b.y - host.a.y) / len
@@ -43,5 +44,5 @@ export function outwardPerp(host: { a: P; b: P; width: number }, interior: { x: 
   const mid = { x: (host.a.x + host.b.x) / 2, y: (host.a.y + host.b.y) / 2 }
   const toward = { x: interior.x - mid.x, y: interior.y - mid.y }
   const intoRoom = n1.x * toward.x + n1.y * toward.y
-  return intoRoom > 0 ? n2 : n1
+  return intoRoom > 0 ? n1 : n2
 }

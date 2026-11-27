@@ -1,6 +1,6 @@
 import { cornerHandle, cornerSlide, handleLimits, hinges as hingeCfg, projection, slide as slideCfg, slideHandle, style } from "@/config"
 import { nichePartial, trapezoidPartial, uPartial } from "@/domain/resolve-forms"
-import { outwardPerp, stabilizerParts } from "@/domain/stabilizer"
+import { inwardPerp, stabilizerParts } from "@/domain/stabilizer"
 import { autoHingeCount, hingeZs } from "@/domain/hinges"
 import type { HandleSpec, Panel, Sketch, Side } from "@/domain/types"
 
@@ -167,7 +167,7 @@ function resolveL(sketch: Sketch): Model {
         ? { x: Math.abs(host.a.x - beside.b.x) < 1 || Math.abs(host.a.y - beside.b.y) < 1 ? host.a.x : host.b.x, y: host.role === "return" ? (Math.abs(host.a.y - beside.b.y) < 1 ? host.a.y : host.b.y) : 0 }
         : undefined
       const perp = host.role === "return"
-        ? outwardPerp(host, { x: side === "left" ? 200 : frontSum - 200, y: 80 })
+        ? inwardPerp(host, { x: frontSum / 2, y: Math.min(80, depth * 0.2) })
         : { x: 0, y: 1 }
       const parts = stabilizerParts(host, h, perp, joint ?? (host.role === "return" ? { x: cornerX, y: 0 } : undefined))
       bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
@@ -443,11 +443,20 @@ function resolveWalk(sketch: Sketch): Model {
       z0(freeX - 40, d, h + 40),
     ])
   } else if (mode === "stabilizer") {
-    const parts = stabilizerParts(pane, h, { x: 0, y: 1 }, { x: wallX, y: 0 })
+    const depth = sketch.bar?.wall_distance ?? w
+    const parts = stabilizerParts(pane, h, { x: 0, y: 1 }, { x: wallX, y: 0 }, depth)
     bars.push({ a: parts.alongA, b: parts.bend, profile: "stabilizer" })
     bars.push({ a: parts.bend, b: parts.armEnd, profile: "stabilizer" })
     fittings.push({ at: parts.armEnd, size: style.wallFittingPaper, plate: true })
-    walls.push(wallStub(parts.armEnd.x, parts.armEnd.y, h))
+    walls.push(wallStub(parts.armEnd.x, parts.armEnd.y + 24, h))
+  } else if (mode === "along_180") {
+    const depth = sketch.bar?.wall_distance ?? w
+    const bz = h + (sketch.bar?.lift_drawing_mm ?? style.barLiftMm)
+    bars.push({ a: z0(wallX, 0, bz), b: z0(freeX, 0, bz) })
+    bars.push({ a: z0(freeX, 0, bz), b: z0(freeX, depth, bz) })
+    fittings.push({ at: z0(wallX, 0, bz), size: style.wallFittingPaper, plate: true })
+    fittings.push({ at: z0(freeX, depth, bz), size: style.wallFittingPaper, plate: true })
+    fittings.push({ at: z0((wallX + freeX) / 2, 0, bz), size: style.connectorPaper })
   } else if (mode === "wall_45") {
     const m = z0(wallLeft ? 0 : w, d, h)
     bars.push({ a: c, b: m })
@@ -471,7 +480,9 @@ function resolveWalk(sketch: Sketch): Model {
     bars,
     fittings,
     dims,
-    extraLabels: mode === "none" ? [] : [{ at: mid(bars[0].a, bars[0].b), text: mode === "stabilizer" ? "стабилизатор" : "штанга", dy: 5 }],
+    extraLabels: bars[0]
+      ? [{ at: mid(bars[0].a, bars[0].b), text: mode === "stabilizer" ? "стабилизатор" : mode === "along_180" ? "труба" : "штанга", dy: 5 }]
+      : [],
   })
 }
 
