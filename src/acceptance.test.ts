@@ -735,6 +735,22 @@ test("штанга и стабилизатор не крепятся к двер
   }
 })
 
+test("эталон Г 970 держит дверь 600, глухую 370 и две петли при любой штанге", () => {
+  for (const mode of ["none", "along_180", "wall_90", "wall_45", "stabilizer"] as const) {
+    const sketch = structuredClone(exampleL970)
+    sketch.bar = { ...sketch.bar, mode }
+    const door = sketch.front.panels.find((panel) => panel.kind === "door")
+    const fixed = sketch.front.panels.find((panel) => panel.kind === "fixed")
+    assert.equal(door?.width, 600, mode)
+    assert.equal(fixed?.width, 370, mode)
+    assert.equal(resolve(sketch).hinges.length, 2, mode)
+    assert.equal(resolve(sketch).panes.find((pane) => pane.kind === "door")?.width, 600, mode)
+  }
+  const kept = applyDoorScheme(exampleL970, "corner")
+  assert.equal(kept.front.panels.find((panel) => panel.kind === "door")?.width, 600)
+  assert.equal(kept.front.panels.find((panel) => panel.kind === "fixed")?.width, 370)
+})
+
 test("поле миллиметров не превращает пустое в 0 и снимает ведущие нули", () => {
   assert.equal(parseMillimetres(""), null)
   assert.equal(parseMillimetres("054"), 54)

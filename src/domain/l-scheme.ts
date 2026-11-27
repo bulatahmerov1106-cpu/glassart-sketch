@@ -18,21 +18,42 @@ export function doorScheme(sketch: Sketch): DoorScheme {
   return cornerOnLeft === doorOnLeft ? "corner" : "wall"
 }
 
+function splitFront(total: number, doorWidth?: number, fixedWidth?: number): { door: number; fixed: number } {
+  if (doorWidth != null && fixedWidth != null && doorWidth + fixedWidth === total && doorWidth >= doorMinMm && fixedWidth > 0) {
+    return { door: doorWidth, fixed: fixedWidth }
+  }
+  if (doorWidth != null && doorWidth >= doorMinMm && doorWidth < total) {
+    return { door: doorWidth, fixed: total - doorWidth }
+  }
+  const fixed = Math.max(1, Math.round((total * 370) / 970))
+  const door = total - fixed
+  if (door < doorMinMm) return { door: doorMinMm, fixed: total - doorMinMm }
+  return { door, fixed }
+}
+
 export function applyDoorScheme(sketch: Sketch, scheme: DoorScheme): Sketch {
   const total = Math.max(frontTotal(sketch), doorMinMm)
   const swing = sketch.front.panels.find((panel) => panel.swing)?.swing
   const side: Side = sketch.return_side ?? "left"
   const hinge: Side = scheme === "wall" ? (side === "left" ? "right" : "left") : (side === "left" ? "left" : "right")
+  const existingDoor = sketch.front.panels.find((panel) => panel.kind === "door")
+  const existingFixed = sketch.front.panels.find((panel) => panel.kind === "fixed")
+  if (scheme === "full") {
+    return {
+      ...sketch,
+      front: {
+        ...sketch.front,
+        panels: [{ kind: "door", width: total, swing: { hinge_edge: hinge, direction: swing?.direction ?? "out", angle: 90 } }],
+      },
+    }
+  }
+  const widths = splitFront(total, existingDoor?.width, existingFixed?.width)
   const door: Panel = {
     kind: "door",
-    width: scheme === "full" ? total : Math.max(doorMinMm, total - Math.round(total * 0.38)),
+    width: widths.door,
     swing: { hinge_edge: hinge, direction: swing?.direction ?? "out", angle: 90 },
   }
-  if (scheme === "full") {
-    return { ...sketch, front: { ...sketch.front, panels: [{ ...door, width: total }] } }
-  }
-  const fixedWidth = total - door.width
-  const fixed: Panel = { kind: "fixed", width: fixedWidth }
+  const fixed: Panel = { kind: "fixed", width: widths.fixed }
   const doorFirst = (side === "left") === (scheme === "corner")
   return { ...sketch, front: { ...sketch.front, panels: doorFirst ? [door, fixed] : [fixed, door] } }
 }
