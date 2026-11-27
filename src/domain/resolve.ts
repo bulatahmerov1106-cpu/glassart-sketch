@@ -327,7 +327,7 @@ function resolveL(sketch: Sketch): Model {
     }
     else if (ret) {
       const into = side === "left" ? 1 : -1
-      wallFaces.push({ points: bandFace({ x: cornerX, y: depth }, { x: cornerX + into * Math.min(frontSum, faceDepthMm) }, h) })
+      wallFaces.push({ points: bandFace({ x: cornerX, y: depth }, { x: cornerX + into * Math.min(frontSum, faceDepthMm), y: depth }, h) })
     }
   }
 

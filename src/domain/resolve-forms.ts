@@ -79,7 +79,7 @@ function swingCallouts(dims: Model["dims"], placed: ReturnType<typeof placeDoor>
   dims.push({ a: z0(placed.meetX, center.y, center.z - 90), b: z0(center.x, center.y, center.z - 90), text: String(Math.round(Math.abs(center.x - placed.meetX))), offset: 8 })
 }
 
-function wallBand(x: number, dir: 1 | -1, h: number, y = 0, top = style.wallOverMm): V3[] {
+function wallBand(x: number, dir: 1 | -1, h: number, y: number = 0, top: number = style.wallOverMm): V3[] {
   const band = style.wallBandMm
   const over = style.wallOverMm
   return [z0(x, y, -over), z0(x + dir * band, y, -over), z0(x + dir * band, y, h + top), z0(x, y, h + top)]
