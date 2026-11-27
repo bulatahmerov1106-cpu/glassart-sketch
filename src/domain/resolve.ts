@@ -151,29 +151,27 @@ function resolveL(sketch: Sketch): Model {
       })
     }
     cornerJoint = z0(cornerX, 0, bz)
-  } else if (mode === "stabilizer" && doorPane) {
-    const fixedFront = panes.filter((pane) => pane.kind === "fixed" && pane.role === "front")
-    let jointX = side === "left" ? doorPane.a.x : doorPane.b.x
-    let inward: 1 | -1 = side === "left" ? 1 : -1
-    for (const fixed of fixedFront) {
-      if (Math.abs(fixed.a.x - doorPane.b.x) < 1) {
-        jointX = doorPane.b.x
-        inward = -1
-      }
-      if (Math.abs(fixed.b.x - doorPane.a.x) < 1) {
-        jointX = doorPane.a.x
-        inward = 1
-      }
+  } else if (mode === "stabilizer") {
+    const host = panes.find((pane) => pane.kind === "fixed" && pane.role === "front")
+      ?? panes.find((pane) => pane.kind === "fixed" && pane.role === "return")
+    const beside = host ? panes.find((pane) => pane.kind === "door" && pane.role === host.role) : undefined
+    if (host) {
+      const intoRoom: 1 | -1 = side === "left" ? 1 : -1
+      const bar = stabilizerFromFixed(host, beside, h, host.role === "return" ? { x: intoRoom * 160, y: 0 } : { x: 0, y: 160 })
+      bars.push(bar)
+      fittings.push({ at: bar.a, size: style.connectorPaper })
+      fittings.push({ at: bar.b, size: style.wallFittingPaper })
     }
-    const bar = stabilizerBar(jointX, inward, h)
-    bars.push(bar)
-    fittings.push({ at: bar.a, size: style.connectorPaper })
-    fittings.push({ at: bar.b, size: style.connectorPaper })
   } else if ((mode === "wall_90" || mode === "wall_45") && ret) {
-    const placed = placeBrace(mode, side === "left" ? frontSum : 0, side === "left" ? 1 : -1, h, sketch.bar?.wall_distance, frontSum)
-    bars.push(placed.bar)
-    fittings.push({ at: placed.bar.a, size: style.connectorPaper, label: "коннектор", labelAt: "below" })
-    fittings.push({ at: placed.bar.b, size: style.wallFittingPaper })
+    const frontWallX = side === "left" ? frontSum : 0
+    const sign: 1 | -1 = side === "left" ? 1 : -1
+    const fixedFront = panes.find((pane) => pane.kind === "fixed" && pane.role === "front")
+    const bar = fixedFront
+      ? placeBrace(mode, frontWallX, sign, h, sketch.bar?.wall_distance, Math.min(fixedFront.a.x, fixedFront.b.x), Math.max(fixedFront.a.x, fixedFront.b.x)).bar
+      : braceOnReturn(mode, cornerX, side === "left" ? 1 : -1, depth, h, sketch.bar?.wall_distance)
+    bars.push(bar)
+    fittings.push({ at: bar.a, size: style.connectorPaper, label: "коннектор", labelAt: "below" })
+    fittings.push({ at: bar.b, size: style.wallFittingPaper })
   }
 
   const walls: V3[][] = []
@@ -198,7 +196,7 @@ function resolveL(sketch: Sketch): Model {
       z0(cornerX, depth, h + over),
     ])
   }
-  if ((mode === "wall_90" || mode === "wall_45") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
+  if ((mode === "wall_90" || mode === "wall_45" || mode === "stabilizer") && bars[0]) walls.push(wallStub(bars[0].b.x, bars[0].b.y, h))
 
   const dims: Model["dims"] = []
   cursor = 0
@@ -336,13 +334,52 @@ function brace45(frontWallX: number, sign: 1 | -1, h: number, distance: number):
   return { a: z0(frontWallX - sign * distance, 0, h), b: z0(frontWallX, distance, h) }
 }
 
-function placeBrace(mode: "wall_90" | "wall_45", frontWallX: number, sign: 1 | -1, h: number, asked: number | undefined, span: number): { bar: Seg } {
-  const reach = braceReach(asked, span)
-  return { bar: mode === "wall_90" ? brace90(frontWallX, h, reach) : brace45(frontWallX, sign, h, reach) }
+function placeBrace(mode: "wall_90" | "wall_45", frontWallX: number, sign: 1 | -1, h: number, asked: number | undefined, fixedLo: number, fixedHi: number): { bar: Seg } {
+  const width = Math.max(0, fixedHi - fixedLo)
+  const onFixed = Math.abs(frontWallX - fixedLo) < 1 || Math.abs(frontWallX - fixedHi) < 1
+  if (mode === "wall_90") {
+    const anchor = onFixed ? frontWallX : (fixedLo + fixedHi) / 2
+    return { bar: brace90(anchor, h, braceReach(asked, 4000)) }
+  }
+  if (onFixed) {
+    const reach = Math.min(braceReach(asked, width), Math.max(80, width - 40))
+    return { bar: brace45(frontWallX, sign, h, reach) }
+  }
+  const near = Math.abs(fixedLo - frontWallX) < Math.abs(fixedHi - frontWallX) ? fixedLo : fixedHi
+  const dir = Math.sign(frontWallX - near) || sign
+  const startX = near - dir * Math.min(40, width / 2)
+  const run = Math.abs(frontWallX - startX)
+  return { bar: { a: z0(startX, 0, h), b: z0(frontWallX, run, h) } }
 }
 
-function stabilizerBar(jointX: number, inward: 1 | -1, h: number): Seg {
-  return { a: z0(jointX, 0, h), b: z0(jointX + inward * 180, 0, h) }
+function braceOnReturn(mode: "wall_90" | "wall_45", cornerX: number, intoRoom: 1 | -1, depth: number, h: number, asked: number | undefined): Seg {
+  const reach = Math.min(braceReach(asked, depth), Math.max(80, depth - 40))
+  if (mode === "wall_90") {
+    const y = Math.min(depth - 40, Math.max(80, depth * 0.45))
+    return { a: z0(cornerX, y, h), b: z0(cornerX + intoRoom * reach, y, h) }
+  }
+  return { a: z0(cornerX, depth - reach, h), b: z0(cornerX + intoRoom * reach, depth, h) }
+}
+
+function stabilizerFromFixed(host: Pane, door: Pane | undefined, h: number, perp: { x: number; y: number }): Seg {
+  const axis = host.role === "return" ? "y" : "x"
+  const lo = Math.min(host.a[axis], host.b[axis])
+  const hi = Math.max(host.a[axis], host.b[axis])
+  let along = (lo + hi) / 2
+  if (door && host.role === door.role) {
+    const doorLo = Math.min(door.a[axis], door.b[axis])
+    const doorHi = Math.max(door.a[axis], door.b[axis])
+    const joint = Math.abs(hi - doorLo) < 1 ? hi : Math.abs(lo - doorHi) < 1 ? lo : null
+    if (joint != null) {
+      const intoFixed = joint === hi ? -1 : 1
+      const inset = Math.min(80, Math.max(40, (hi - lo) * 0.3))
+      along = Math.min(hi - 20, Math.max(lo + 20, joint + intoFixed * inset))
+    }
+  } else if (host.role === "return") {
+    along = lo + (hi - lo) * 0.45
+  }
+  const glass = axis === "x" ? z0(along, host.a.y, h) : z0(host.a.x, along, h)
+  return { a: glass, b: z0(glass.x + perp.x, glass.y + perp.y, h) }
 }
 
 function wallStub(x: number, y: number, h: number): V3[] {
@@ -737,7 +774,8 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
     }
   }
   if (mode === "wall_90" || mode === "wall_45") {
-    const placed = placeBrace(mode, frontW, 1, h, sketch.bar?.wall_distance, frontW)
+    const fixed = frontW / cornerSlide.fixedDivisor
+    const placed = placeBrace(mode, frontW, 1, h, sketch.bar?.wall_distance, frontW - fixed, frontW)
     return {
       bars: [placed.bar],
       fittings: [
@@ -750,15 +788,17 @@ function cornerSupport(sketch: Sketch, h: number, frontW: number, sideW: number)
     }
   }
   if (mode === "stabilizer") {
-    const bar = stabilizerBar(Math.min(180, frontW - 40), -1, h)
+    const fixed = frontW / cornerSlide.fixedDivisor
+    const along = frontW - fixed + Math.min(80, fixed * 0.3)
+    const bar = { a: z0(along, 0, h), b: z0(along, 160, h) }
     return {
       bars: [bar],
       fittings: [
         { at: bar.a, size: style.connectorPaper },
-        { at: bar.b, size: style.connectorPaper },
+        { at: bar.b, size: style.wallFittingPaper },
       ],
       cornerJoint: null,
-      wall: null,
+      wall: wallStub(bar.b.x, bar.b.y, h),
       label: { at: mid(bar.a, bar.b), text: "стабилизатор", dy: 6 },
     }
   }

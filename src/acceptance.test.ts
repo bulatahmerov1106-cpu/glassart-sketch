@@ -685,12 +685,54 @@ test("штанга Г-образной: труба, 90°, 45° к стене, с
       const bar = model.bars[0]
       const length = Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y)
       assert.ok(length < 250 && length > 100)
+      assert.ok(bar.a.y === 0 && bar.a.x > 600 && bar.a.x < 970)
+      assert.ok(bar.b.y > bar.a.y)
+      assert.ok(model.fittings.some((item) => item.at.x === bar.b.x && item.at.y === bar.b.y && item.size === 3))
     }
   }
   const corner = structuredClone(exampleCorner900)
   corner.bar = { mode: "wall_45", wall_distance: 300 }
   const angled = resolve(corner).bars[0]
   assert.ok(Math.abs(angled.b.x - 900) < 1 && angled.a.y === 0)
+})
+
+test("штанга и стабилизатор не крепятся к двери", () => {
+  const insideDoor = (point: { x: number; y: number }, doors: { role: string; a: { x: number; y: number }; b: { x: number; y: number } }[]) =>
+    doors.some((door) => {
+      const along = door.role === "return" ? "y" : "x"
+      const cross = door.role === "return" ? "x" : "y"
+      const lo = Math.min(door.a[along], door.b[along])
+      const hi = Math.max(door.a[along], door.b[along])
+      const at = point[along as "x" | "y"]
+      return Math.abs(point[cross as "x" | "y"] - door.a[cross as "x" | "y"]) < 2 && at > lo + 1 && at < hi - 1
+    })
+  for (const scheme of ["corner", "wall", "full"] as const) {
+    for (const mode of ["along_180", "wall_90", "wall_45", "stabilizer"] as const) {
+      const sketch = applyDoorScheme(exampleL970, scheme)
+      sketch.bar = { mode, wall_distance: 400 }
+      const model = resolve(sketch)
+      const doors = model.panes.filter((pane) => pane.kind === "door")
+      for (const bar of model.bars) {
+        assert.ok(!insideDoor(bar.a, doors), `${scheme} ${mode} начало на двери`)
+        assert.ok(!insideDoor(bar.b, doors), `${scheme} ${mode} конец на двери`)
+      }
+      for (const fit of model.fittings) {
+        assert.ok(!insideDoor(fit.at, doors), `${scheme} ${mode} крепление на двери`)
+      }
+      if (mode === "stabilizer") {
+        const bar = model.bars[0]
+        const host = model.panes.find((pane) => pane.kind === "fixed" && (scheme === "full" ? pane.role === "return" : pane.role === "front"))
+        assert.ok(host)
+        const axis = host!.role === "return" ? "y" : "x"
+        const cross = host!.role === "return" ? "x" : "y"
+        const lo = Math.min(host!.a[axis], host!.b[axis])
+        const hi = Math.max(host!.a[axis], host!.b[axis])
+        assert.ok(Math.abs(bar.a[cross] - host!.a[cross]) < 1)
+        assert.ok(bar.a[axis] > lo + 1 && bar.a[axis] < hi - 1)
+        assert.ok(Math.hypot(bar.b.x - bar.a.x, bar.b.y - bar.a.y) > 40)
+      }
+    }
+  }
 })
 
 test("поле миллиметров не превращает пустое в 0 и снимает ведущие нули", () => {
