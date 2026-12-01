@@ -592,7 +592,7 @@ function HandleStep({ sketch, onChange, onEditing }: { sketch: Sketch; onChange:
             )}
             <MmField label="От края стекла, мм" value={edge} onEditing={onEditing} onChange={(edge_offset) => patchAt(index, { edge_offset, edge_manual: true })} />
             {autoEdge && <p className="text-sm text-[#6d665c]">Край планки в {handleLimits.edgeOffset} мм от притвора. Отступ пересчитается, если изменить длину.</p>}
-            <MmField label="Высота от пола до середины, мм" value={height} onEditing={onEditing} onChange={(center_height) => patchAt(index, { center_height })} />
+            <MmField label="Высота от пола, мм" value={height} onEditing={onEditing} onChange={(center_height) => patchAt(index, { center_height })} />
             {bar && (
               <Field label="Модель, необязательно">
                 <Input className="h-10" value={handle.model ?? ""} placeholder="R 620" onChange={(event) => patchAt(index, { model: event.target.value })} />

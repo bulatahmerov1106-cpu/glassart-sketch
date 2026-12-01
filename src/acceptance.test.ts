@@ -71,8 +71,8 @@ test("AC-03 на листе №1 нужные размеры и подписи, 
     assert.ok(words.some((word) => word.includes(token)), token)
   }
   assert.ok(words.filter((word) => word === "970").length >= 2)
-  assert.ok(words.includes("275"))
-  assert.ok(words.includes("1025"))
+  assert.equal(words.includes("275"), false)
+  assert.equal(words.includes("1025"), false)
   assert.ok(!words.some((word) => /2\/0|реквизит|инн|ооо|адрес|телефон/i.test(word)))
 })
 
@@ -493,7 +493,7 @@ test("ручка раздвижной у ведущего края, не по ц
   assert.equal((renderSheet(barred).match(/data-type="knob"/g) ?? []).length, 0)
   const ui = readFileSync(new URL("./components/app/studio.tsx", import.meta.url), "utf8")
   assert.match(ui, /От края стекла, мм/)
-  assert.match(ui, /Высота от пола до середины, мм/)
+  assert.match(ui, /Высота от пола, мм/)
   assert.match(ui, /Горизонтальная планка/)
   assert.match(ui, /Вертикальная планка/)
 })
@@ -623,8 +623,9 @@ test("выноски ручки и полотенцесушителя, без п
   assert.ok(words.some((word) => word.includes("ширина двери 640")))
   assert.ok(words.some((word) => word.includes("ширина стекла 600")))
   assert.equal(words.some((word) => word.toLowerCase().includes("проход")), false)
-  assert.ok(words.includes("1000"))
-  assert.ok(words.includes("60"))
+  assert.equal(words.includes("1000"), false)
+  assert.equal(words.includes("60"), false)
+  assert.ok(words.includes("620"))
   assert.ok(words.includes("R 620"))
   assert.equal(words.some((word) => word.toLowerCase().includes("полотенце")), false)
   assert.ok(words.includes("W Paterno 470"))
@@ -1038,6 +1039,52 @@ test("сторона петель переносит петли, ручка ос
   }
   const left = resolve(exampleL970)
   assert.ok(left.hinges.every((hinge) => hinge.x === 0))
+})
+
+test("ручка берёт введённые высоту и длину, без выносок положения, размеры не залипают", () => {
+  const sketch = structuredClone(exampleNicheSide)
+  sketch.height = 2200
+  sketch.front.panels = [
+    { kind: "door", width: 700, swing: { hinge_edge: "left", direction: "out", angle: 90 } },
+    { kind: "fixed", width: 909 },
+  ]
+  sketch.handle = { type: "horizontal", length: 470, center_height: 1025 }
+  const first = resolve(sketch)
+  if (first.handle && first.handle.type !== "knob") {
+    assert.equal(Math.round((first.handle.a.z + first.handle.b.z) / 2), 1025)
+    assert.equal(first.handle.length, 470)
+  }
+  const firstWords = texts(renderSheet(sketch))
+  assert.ok(firstWords.includes("470"))
+  assert.equal(firstWords.includes("1025"), false)
+  assert.equal(firstWords.includes("275"), false)
+
+  sketch.handles = [{ target: "front-0", type: "horizontal", length: 330, center_height: 1180 }]
+  sketch.handle = undefined
+  const second = resolve(sketch)
+  if (second.handle && second.handle.type !== "knob") {
+    assert.equal(Math.round((second.handle.a.z + second.handle.b.z) / 2), 1180)
+    assert.equal(second.handle.length, 330)
+  }
+  const secondWords = texts(renderSheet(sketch))
+  assert.ok(secondWords.includes("330"))
+  assert.equal(secondWords.includes("470"), false)
+  assert.equal(secondWords.includes("1180"), false)
+  assert.equal(secondWords.includes("1025"), false)
+
+  sketch.front.panels[0] = { kind: "door", width: 800, swing: { hinge_edge: "left", direction: "out", angle: 90 } }
+  sketch.front.panels[1] = { kind: "fixed", width: 809 }
+  const third = resolve(sketch)
+  if (third.handle && third.handle.type !== "knob") {
+    assert.equal(Math.round((third.handle.a.z + third.handle.b.z) / 2), 1180)
+    assert.equal(third.handle.length, 330)
+  }
+  const thirdWords = texts(renderSheet(sketch))
+  assert.ok(thirdWords.includes("330"))
+  assert.ok(thirdWords.includes("800"))
+  assert.equal(thirdWords.includes("470"), false)
+  assert.equal(thirdWords.includes("1180"), false)
+  assert.equal(thirdWords.includes("700"), false)
 })
 
 test("полотенцесушитель из старого JSON становится горизонтальной планкой", () => {

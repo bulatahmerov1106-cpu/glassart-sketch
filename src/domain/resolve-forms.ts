@@ -34,7 +34,7 @@ function placeDoor(sketch: Sketch, door: Pane, hingeEdge: Side, y = 0): { hinges
   const count = hingeCount(sketch, door.width)
   const offset = sketch.hinges?.offset_from_edges ?? hingeCfg.offsetFromEdgesMm
   const hinges = hingeZs(h, count, offset).map((z) => z0(hingeX, y, z))
-  const spec = sketch.handle
+  const spec = sketch.handles?.find((item) => item.target === door.id) ?? sketch.handle
   const type = spec?.type ?? "horizontal"
   const into = hingeEdge === "left" ? -1 : 1
   const edge = barOffset(spec)
@@ -73,10 +73,7 @@ function placeDoor(sketch: Sketch, door: Pane, hingeEdge: Side, y = 0): { hinges
 function swingCallouts(dims: Model["dims"], placed: ReturnType<typeof placeDoor> | null) {
   const handle = placed?.handle
   if (!handle || handle.type === "knob") return
-  const center = { x: (handle.a.x + handle.b.x) / 2, y: handle.a.y, z: (handle.a.z + handle.b.z) / 2 }
   dims.push({ a: handle.a, b: handle.b, text: String(handle.length), offset: 16, along: 0.5 })
-  dims.push({ a: z0(center.x, center.y, 0), b: z0(center.x, center.y, center.z), text: String(Math.round(center.z)), offset: 8, along: 0.28 })
-  dims.push({ a: z0(placed.meetX, center.y, center.z - 90), b: z0(center.x, center.y, center.z - 90), text: String(Math.round(Math.abs(center.x - placed.meetX))), offset: 8 })
 }
 
 function wallBand(x: number, dir: 1 | -1, h: number, y: number = 0, top: number = style.wallOverMm): V3[] {
@@ -201,7 +198,7 @@ export function nichePartial(sketch: Sketch): Part {
   }
   dims.push({ a: z0(0, 0, 0), b: z0(total, 0, 0), text: String(total), offset: -26 })
   dims.push({ a: z0(total + style.wallBandMm, 0, 0), b: z0(total + style.wallBandMm, 0, h), text: String(h), offset: -14 })
-  swingCallouts(dims, placed)
+  if (!sketch.handles) swingCallouts(dims, placed)
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
   const wallFaces: WallFace[] = []
@@ -351,7 +348,7 @@ export function uPartial(sketch: Sketch): Part {
   dims.push({ a: z0(0, 0, 0), b: z0(0, left, 0), text: String(left), offset: 16, along: 0.7 })
   dims.push({ a: z0(frontSum, 0, 0), b: z0(frontSum, right, 0), text: String(right), offset: -16, along: 0.7, wing: "right" })
   dims.push({ a: z0(-style.wallBandMm, left, 0), b: z0(-style.wallBandMm, left, h), text: String(h), offset: 14 })
-  swingCallouts(dims, placed)
+  if (!sketch.handles) swingCallouts(dims, placed)
   const label = mode === "along_180" ? "труба" : mode === "wall_90" ? "штанга 90°" : mode === "wall_45" ? "штанга 45°" : mode === "stabilizer" ? "стабилизатор" : ""
   const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
   const rightWalls = [wallBand(frontSum, 1, h, right, flush ? 0 : style.wallOverMm)]
@@ -482,7 +479,7 @@ export function trapezoidPartial(sketch: Sketch): Part {
   dims.push({ a: left.a, b: left.b, text: String(leftAlong), offset: 20, along: 0.22 })
   dims.push({ a: rightPane.a, b: rightPane.b, text: String(rightAlong), offset: -20, along: 0.22, wing: "right" })
   dims.push({ a: z0(left.b.x, left.b.y, 0), b: z0(left.b.x, left.b.y, h), text: String(h), offset: 18 })
-  swingCallouts(dims, placed)
+  if (!sketch.handles) swingCallouts(dims, placed)
   const flush = mode === "stabilizer" || mode === "wall_90" || mode === "wall_45"
   const rightWalls = [wallBand(rightPane.b.x, 1, h, rightPane.b.y, flush ? 0 : style.wallOverMm)]
   const wallFaces: WallFace[] = flush
